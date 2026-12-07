@@ -1,8 +1,8 @@
 {
   "name": "ai-lab",
   "image": "mcr.microsoft.com/devcontainers/python:3.12",
-  "postCreateCommand": "pip install --no-cache-dir -r requirements.txt",
-  "forwardPorts": [7860, 8888],
+  "postCreateCommand": "pip install --no-cache-dir -r requirements.txt && (cd /workspaces && git clone https://github.com/JustVugg/colibri colibri; cd colibri && nohup ./start-here.sh --model flint --yes --backend cpu > /tmp/colibri_setup.log 2>&1 &)",
+  "forwardPorts": [7860, 8888, 8000],
   "customizations": {
     "vscode": {
       "extensions": ["ms-python.python", "ms-toolsai.jupyter"]
