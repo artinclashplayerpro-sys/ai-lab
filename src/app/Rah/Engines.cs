@@ -127,7 +127,7 @@ internal sealed class Trace
 /// <summary>یک روش اتصال Aether روی پورت مخصوص خودش.</summary>
 internal sealed class Candidate : IDisposable
 {
-	internal readonly string Name; internal readonly int Port; internal readonly bool Foreign, Psiphon;
+	internal readonly string Name; internal readonly int Port; internal readonly bool Foreign, Psiphon, Nat64;
 	readonly string args; readonly int delay;
 	Proc proc;
 	internal Trace Trace; internal string Why; internal volatile string Stage;
@@ -137,20 +137,23 @@ internal sealed class Candidate : IDisposable
 	{
 		Name = name; Port = port; this.delay = delay;
 		Psiphon = name.Contains("psiphon");
-		Foreign = Psiphon || name is "gool" or "mim" or "gool-classic";
+		Nat64 = name.Contains("nat64");
+		Foreign = Psiphon || Nat64 || name is "gool" or "mim" or "gool-classic";
 		string id = Path.Combine(Paths.Root, "id", name);
 		Directory.CreateDirectory(id);
 		// با --psiphon پروکسی خروجی خارجی روی --psiphon-bind است؛ تونل خود aether روی پورت دیگر
 		bool chained = args.Contains("--psiphon ");
 		if (Psiphon) args += $" --psiphon-dir \"{id}\\psiphon\"" + (chained ? $" --psiphon-bind 127.0.0.1:{port}" : "");
-		this.args = $"{args} --bind 127.0.0.1:{(chained ? port + 10 : port)} --scan turbo -4 --quick-reconnect --fragment --config \"{id}\\aether.toml\" --masque-config \"{id}\\aether-masque.toml\"";
+		this.args = $"{args} --bind 127.0.0.1:{(chained ? port + 10 : port)} --scan turbo {(Nat64 ? "-6" : "-4")} --quick-reconnect --fragment --config \"{id}\\aether.toml\" --masque-config \"{id}\\aether-masque.toml\"";
 	}
 
-	internal string Title => Foreign ? "رفع فیلتر و تحریم کامل" : Name == "wg" ? "WireGuard" : "MASQUE";
+	internal string Title => Psiphon ? "Psiphon" : Foreign ? "اتصال با NAT64" : Name == "wg" ? "WireGuard" : "MASQUE";
 
 	/// <summary>کاندیداهای یک حالت انتخابی.</summary>
 	/// <summary>کشور خروجی Psiphon (کد دوحرفی) یا null برای خودکار؛ فقط در حالت Psiphon.</summary>
 	internal static string PsiphonRegion;
+	/// <summary>پیشوندهای /96 سرویس عمومی NAT64 (https://v6tools.kasperd.dk/nat64handoff/service).</summary>
+	static readonly (string, string)[] Nat64Prefixes = { ("de", "2a01:4f8:c2c:123f:64::"), ("fi", "2a01:4f9:c010:3f02:64::"), ("uk", "2a00:1098:2b::") };
 	internal static List<Candidate> For(Mode m)
 	{
 		string ps = Paths.Engine("psiphon-tunnel-core.exe"), pb = $"--psiphon-bin \"{ps}\"" + (m == Mode.Psiphon && !string.IsNullOrEmpty(PsiphonRegion) ? " --psiphon-region " + PsiphonRegion : "");
@@ -161,16 +164,24 @@ internal sealed class Candidate : IDisposable
 		A(new[] { auto, fo }, "gool", "--gool", 10811, 0);
 		A(new[] { auto, fo }, "mim", "--mim --h2", 10814, 0);
 		A(new[] { auto, fo }, "gool-classic", "--gool-classic", 10815, 0);
+		// NAT64 عمومی (nat64.net): از IPv6 به اندپوینت IPv4 کلادفلر؛ کلادفلر IP سرور NAT64 (اروپا) را می‌بیند، پس خروجی ایران نیست.
+		// فقط اگر اینترنت شما IPv6 داشته باشد. ترافیک داخل WARP رمز شده است و NAT64 فقط بستهٔ رمزشده می‌بیند.
+		int np = 10830;
+		foreach (var (cc, pre) in Nat64Prefixes)
+		{
+			A(new[] { auto, fo }, $"wg-nat64-{cc}", $"--wg --peer [{pre}a29f:c001]:2408", np++, 0);        // 162.159.192.1:2408
+			A(new[] { auto, fo }, $"masque-nat64-{cc}", $"--masque --h2 --peer [{pre}a29f:c601]:443", np++, 0); // 162.159.198.1:443
+		}
 		A(new[] { auto, Mode.WireGuard }, "wg", "--wg", 10813, 0);
 		A(new[] { auto, Mode.Masque }, "masque", "--masque --h2", 10812, 0);   // HTTP/2 روی TCP؛ QUIC در ایران معمولاً بسته است
 		A(new[] { auto, Mode.Masque }, "masque-h3", "--masque", 10818, m == Mode.Auto ? 5 : 0);
 		if (hasPs)
 		{
 			// خروجی واقعاً خارجی (نه IP ایرانیِ WARP): aether → warp → psiphon → اینترنت
-			A(new[] { auto, fo, Mode.Psiphon }, "warp-psiphon", $"--masque --h2 --psiphon {pb}", 10816, 0);
-			A(new[] { auto, fo, Mode.Psiphon }, "wg-psiphon", $"--wg --psiphon {pb}", 10819, 0);      // WireGuard در ایران سریع وصل می‌شود
-			A(new[] { auto, fo, Mode.Psiphon }, "psiphon", $"--psiphon-only {pb}", 10817, 0);
-			A(new[] { auto, fo, Mode.Psiphon }, "psiphon-cdn", $"--psiphon-only --psiphon-mode cdn {pb}", 10820, 0); // فقط meek پشت CDN
+			A(new[] { auto, Mode.Psiphon }, "warp-psiphon", $"--masque --h2 --psiphon {pb}", 10816, 0);
+			A(new[] { auto, Mode.Psiphon }, "wg-psiphon", $"--wg --psiphon {pb}", 10819, 0);      // WireGuard در ایران سریع وصل می‌شود
+			A(new[] { auto, Mode.Psiphon }, "psiphon", $"--psiphon-only {pb}", 10817, 0);
+			A(new[] { auto, Mode.Psiphon }, "psiphon-cdn", $"--psiphon-only --psiphon-mode cdn {pb}", 10820, 0); // فقط meek پشت CDN
 		}
 		return l;
 	}
@@ -229,10 +240,24 @@ internal sealed class Tunnel : IDisposable
 	/// همهٔ روش‌ها هم‌زمان؛ «رفع فیلتر و تحریم کامل» برتری دارد: اگر روش دیگری زودتر وصل شد،
 	/// تا مدتی متناسب با زمان آن (۱۰ تا ۳۰ ثانیه) منتظر روش‌های رفع تحریم می‌مانیم؛ اگر خیلی کندتر بودند، همان روش سریع برنده است.
 	/// </summary>
+	static bool HasIPv6()
+	{
+		try
+		{
+			return System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+				.Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up && n.Name != "RahVPN")
+				.SelectMany(n => n.GetIPProperties().UnicastAddresses)
+				.Any(u => u.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && !u.Address.IsIPv6LinkLocal && !u.Address.IsIPv6SiteLocal
+					&& !System.Net.IPAddress.IsLoopback(u.Address) && (u.Address.GetAddressBytes()[0] & 0xE0) == 0x20);
+		}
+		catch { return true; }
+	}
 	internal async Task<Candidate> RaceAsync(Mode mode, IProgress<string> log, CancellationToken ct)
 	{
 		Proc.KillStrays();
 		var all = Candidate.For(mode);
+		if (all.Any(c => c.Nat64) && !HasIPv6())
+			log.Report("⚠ این اینترنت IPv6 عمومی ندارد؛ روش‌های NAT64 احتمالاً وصل نمی‌شوند (اینترنت همراه معمولاً IPv6 دارد).");
 		log.Report($"اجرای هم‌زمان {all.Count} روش: {string.Join("، ", all.Select(c => c.Name))}");
 		using var race = CancellationTokenSource.CreateLinkedTokenSource(ct);
 		var tasks = all.ToDictionary(c => c.RunAsync(race.Token), c => c);
@@ -267,7 +292,7 @@ internal sealed class Tunnel : IDisposable
 				fallback = c;
 				int grace = (int)Math.Min(30, Math.Max(10, c.Took.TotalSeconds * 1.5));
 				graceEnd = DateTime.UtcNow.AddSeconds(grace);
-				log.Report($"… {grace} ثانیه فرصت به «رفع فیلتر و تحریم کامل» داده شد");
+				log.Report($"… {grace} ثانیه فرصت به روش‌های با خروجی غیرایرانی (NAT64/Psiphon) داده شد");
 			}
 		}
 		winner ??= fallback;

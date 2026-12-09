@@ -11,11 +11,11 @@ namespace Rah;
 
 internal sealed class MainForm : Form
 {
-	internal const string Version = "0.9.9";
+	internal const string Version = "0.10.0";
 	const string Telegram = "https://t.me/rahvpnconnect";
 	static readonly Color Bg = Color.FromArgb(15, 23, 42), Card = Color.FromArgb(30, 41, 59), Fg = Color.FromArgb(226, 232, 240),
 		Dim = Color.FromArgb(148, 163, 184), Green = Color.FromArgb(34, 197, 94), Red = Color.FromArgb(239, 68, 68), Amber = Color.FromArgb(245, 158, 11), Blue = Color.FromArgb(59, 130, 246);
-	static readonly string[] ModeNames = { "خودکار (اولویت با رفع فیلتر و تحریم)", "رفع فیلتر و تحریم کامل", "WireGuard (سریع)", "MASQUE (پایدار)", "Psiphon" };
+	static readonly string[] ModeNames = { "خودکار (اولویت با خروجی غیرایرانی)", "اتصال با NAT64 (نیاز به IPv6)", "WireGuard (سریع)", "MASQUE (پایدار)", "Psiphon" };
 
 	readonly Label badge, method, info;
 	readonly LinkLabel banner;
