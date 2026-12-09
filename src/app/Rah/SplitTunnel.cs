@@ -76,7 +76,6 @@ internal static class Split
 		("Shad.exe", "پیام‌رسان ایرانی"), ("iGap.exe", "پیام‌رسان ایرانی"),
 		("Skyroom.exe", "کلاس آنلاین ایرانی"), ("adobeconnect.exe", "کلاس آنلاین (Adobe Connect دانشگاه‌ها)"), ("connect.exe", "کلاس آنلاین"),
 		("steam.exe", "دانلود بازی — ترافیک سنگین"), ("steamwebhelper.exe", "دانلود بازی"), ("EpicGamesLauncher.exe", "دانلود بازی"),
-		("WindowsUpdate.exe", "به‌روزرسانی ویندوز"), ("svchost.exe", "سرویس‌های ویندوز (آپدیت) — فقط اگر لازم است"),
 	};
 	internal static readonly (string Title, string[] Domains)[] DomainPresets =
 	{
