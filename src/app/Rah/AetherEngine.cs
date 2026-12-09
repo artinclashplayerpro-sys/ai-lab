@@ -49,6 +49,20 @@ internal class AetherEngine : EngineBase
 
 	protected override string EngineName => "Aether";
 
+	// همه سؤال‌های تعاملی Aether را با flag جواب می‌دهیم تا روی stdin منتظر نماند یا با EOF بسته نشود
+	private const string CommonArgs = "--scan turbo -4 --quick-reconnect --fragment";
+
+	// اسکن + تونل دو لایه در شبکه سخت ممکن است چند دقیقه طول بکشد (در تست CI تا ~۳ دقیقه)
+	protected override string LogTag => $"aether-{mode}";
+
+	protected override int StartupTimeoutMs => 120_000;
+
+	protected override bool IsReadyFromLogs()
+	{
+		string logs = GetCombinedLogs();
+		return logs.Contains($"socks5 server listening on {bindAddress}:{bindPort}");
+	}
+
 	protected override string GetArguments()
 	{
 		// Syntax صحیح Aether v2.4.0
@@ -68,7 +82,7 @@ internal class AetherEngine : EngineBase
 			case "gool-classic":
 				// Mode های two-hop - Aether خودش endpoint detection می‌کند
 				// هیچ parameter اضافی برای endpoint نمی‌دهیم
-				args = $"--{mode} --bind {bindAddress}:{bindPort}";
+				args = $"--{mode} --bind {bindAddress}:{bindPort} {CommonArgs}";
 				System.Diagnostics.Debug.WriteLine($"[AetherEngine] Using auto-scan for mode: {mode}");
 				break;
 			
@@ -77,19 +91,19 @@ internal class AetherEngine : EngineBase
 				// Mode های ساده - اگر endpoint داریم، با --endpoint اضافه می‌کنیم
 				if (!string.IsNullOrEmpty(warpEndpoint))
 				{
-					args = $"--{mode} --endpoint {warpEndpoint} --bind {bindAddress}:{bindPort}";
+					args = $"--{mode} --peer {warpEndpoint} --bind {bindAddress}:{bindPort} {CommonArgs}";
 					System.Diagnostics.Debug.WriteLine($"[AetherEngine] Using explicit endpoint: {warpEndpoint}");
 				}
 				else
 				{
-					args = $"--{mode} --bind {bindAddress}:{bindPort}";
+					args = $"--{mode} --bind {bindAddress}:{bindPort} {CommonArgs}";
 					System.Diagnostics.Debug.WriteLine($"[AetherEngine] Using auto-scan for mode: {mode}");
 				}
 				break;
 			
 			default:
 				// mode نامعتبر - فقط flag و bind
-				args = $"--{mode} --bind {bindAddress}:{bindPort}";
+				args = $"--{mode} --bind {bindAddress}:{bindPort} {CommonArgs}";
 				System.Diagnostics.Debug.WriteLine($"[AetherEngine] WARNING: Unknown mode, using basic syntax");
 				break;
 		}

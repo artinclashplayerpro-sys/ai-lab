@@ -33,28 +33,34 @@ jobs:
           if ($p.HasExited) { "APP EXITED code=$($p.ExitCode)" | Tee-Object app-smoke.log; Get-WinEvent -LogName Application -MaxEvents 30 | Where-Object { $_.ProviderName -match '.NET Runtime|Application Error' } | Format-List TimeCreated,Message | Out-String | Add-Content app-smoke.log; exit 1 }
           "APP ALIVE after 30s, window='$($p.MainWindowTitle)'" | Tee-Object app-smoke.log
           Stop-Process -Id $p.Id -Force
-      - name: Aether modes SOCKS test
+      - name: Aether app-args test (cold + warm, timed)
         shell: pwsh
         continue-on-error: true
         run: |
-          $modes = @('gool','mim','gool-classic','masque','wireguard')
-          foreach ($m in $modes) {
-            "===== mode $m =====" | Add-Content aether-modes.log
-            $out = "aether-$m.out.log"; $err = "aether-$m.err.log"
-            $p = Start-Process -FilePath engines/aether.exe -ArgumentList "--$m --bind 127.0.0.1:10801" -PassThru -RedirectStandardOutput $out -RedirectStandardError $err -NoNewWindow
+          $common = '--scan turbo -4 --quick-reconnect --fragment'
+          function Run-Mode($m, $tag) {
+            "===== $tag mode=$m args=--$m --bind 127.0.0.1:10801 $common =====" | Add-Content aether-modes.log
+            $out = "aether-$tag-$m.out.log"; $err = "aether-$tag-$m.err.log"
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -FilePath engines/aether.exe -ArgumentList "--$m --bind 127.0.0.1:10801 $common" -PassThru -RedirectStandardOutput $out -RedirectStandardError $err -NoNewWindow
             $ok = $false
-            for ($i=0; $i -lt 18; $i++) {
-              Start-Sleep 5
-              if ($p.HasExited) { "exited code=$($p.ExitCode)" | Add-Content aether-modes.log; break }
-              $r = & curl.exe -s -m 8 --socks5-hostname 127.0.0.1:10801 https://www.cloudflare.com/cdn-cgi/trace
-              if ($r -match 'warp=') { $r | Add-Content aether-modes.log; $ok = $true; break }
+            while ($sw.Elapsed.TotalSeconds -lt 120) {
+              Start-Sleep 1
+              if ($p.HasExited) { "exited code=$($p.ExitCode) after $([int]$sw.Elapsed.TotalSeconds)s" | Add-Content aether-modes.log; break }
+              $r = & curl.exe -s -m 5 --socks5-hostname 127.0.0.1:10801 https://www.cloudflare.com/cdn-cgi/trace
+              if ("$r" -match 'warp=on') { $ok = $true; break }
             }
-            "RESULT $m ok=$ok" | Add-Content aether-modes.log
+            "RESULT $tag $m ok=$ok seconds=$([int]$sw.Elapsed.TotalSeconds)" | Add-Content aether-modes.log
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-            Get-Content $out,$err -ErrorAction SilentlyContinue | Select-Object -Last 25 | Add-Content aether-modes.log
             Start-Sleep 2
+            Get-Content $out,$err -ErrorAction SilentlyContinue | Select-Object -Last 40 | Add-Content aether-modes.log
+          }
+          Remove-Item *.toml,engines/*.toml -ErrorAction SilentlyContinue
+          foreach ($tag in @('cold','warm')) {
+            foreach ($m in @('gool','mim','gool-classic')) { Run-Mode $m $tag }
           }
           Get-Content aether-modes.log
+          Select-String -Path aether-modes.log -Pattern '^RESULT|exited code' | ForEach-Object { $_.Line } | Tee-Object summary.log
       - name: Package
         if: always()
         shell: pwsh

@@ -104,28 +104,41 @@ internal abstract class EngineBase : IDisposable
 			process.BeginOutputReadLine();
 			process.BeginErrorReadLine();
 
-			// انتظار برای راه‌اندازی
-			System.Diagnostics.Debug.WriteLine($"[{EngineName}] Waiting 2 seconds for startup...");
-			await Task.Delay(2000, cancellationToken);
-
-			if (process.HasExited)
+			// انتظار برای راه‌اندازی: تا StartupTimeoutMs هر ثانیه سلامت را چک می‌کنیم
+			// (Aether برای اسکن و ساخت تونل دو لایه ممکن است چند دقیقه زمان بخواهد)
+			DateTime deadline = DateTime.UtcNow.AddMilliseconds(StartupTimeoutMs);
+			bool healthy = false;
+			await Task.Delay(1000, cancellationToken);
+			while (true)
 			{
-				string logs = GetCombinedLogs();
-				System.Diagnostics.Debug.WriteLine($"[{EngineName}] Process exited unexpectedly. Exit code: {process.ExitCode}");
-				System.Diagnostics.Debug.WriteLine($"[{EngineName}] Logs:\n{logs}");
-				throw new Notice("RAH-E2014", $"{EngineName} به طور غیرمنتظره متوقف شد. خروجی:\n{logs}");
+				if (process.HasExited)
+				{
+					try { process.WaitForExit(); } catch { } // تخلیه کامل stdout/stderr ناهمگام
+					await Task.Delay(300);
+					string logs = GetCombinedLogs();
+					string logFile = SaveLogFile(logs, "exit" + process.ExitCode);
+					System.Diagnostics.Debug.WriteLine($"[{EngineName}] Process exited unexpectedly. Exit code: {process.ExitCode}");
+					System.Diagnostics.Debug.WriteLine($"[{EngineName}] Logs:\n{logs}");
+					throw new Notice("RAH-E2014", $"{EngineName} به طور غیرمنتظره متوقف شد (کد {process.ExitCode}). لاگ کامل: {logFile}\n{TailLines(logs, 12)}");
+				}
+				if (IsReadyFromLogs() && await VerifyHealthAsync())
+				{
+					healthy = true;
+					break;
+				}
+				if (DateTime.UtcNow >= deadline)
+				{
+					break;
+				}
+				await Task.Delay(1000, cancellationToken);
 			}
-
-			// تأیید سلامت
-			System.Diagnostics.Debug.WriteLine($"[{EngineName}] Running health check...");
-			bool healthy = await VerifyHealthAsync();
 			System.Diagnostics.Debug.WriteLine($"[{EngineName}] Health check result: {healthy}");
-			
 			if (!healthy)
 			{
 				string logs = GetCombinedLogs();
+				string logFile = SaveLogFile(logs, "timeout");
 				System.Diagnostics.Debug.WriteLine($"[{EngineName}] Health check failed. Logs:\n{logs}");
-				throw new Notice("RAH-E2015", $"{EngineName} راه‌اندازی شد اما تست سلامت ناموفق بود.");
+				throw new Notice("RAH-E2015", $"{EngineName} در {StartupTimeoutMs / 1000} ثانیه آماده نشد. لاگ کامل: {logFile}\n{TailLines(logs, 12)}");
 			}
 			
 			System.Diagnostics.Debug.WriteLine($"[{EngineName}] StartAsync completed successfully");
@@ -177,7 +190,7 @@ internal abstract class EngineBase : IDisposable
 	/// </summary>
 	protected string GetCombinedLogs()
 	{
-		lock (outputLog)
+		lock (outputLog) lock (errorLog)
 		{
 			string output = outputLog.ToString().Trim();
 			string error = errorLog.ToString().Trim();
@@ -231,6 +244,42 @@ internal abstract class EngineBase : IDisposable
 				}
 			}
 		}
+	}
+
+	/// <summary>
+	/// اگر engine از روی خروجی‌اش می‌فهمد آماده است، override کند. پیش‌فرض: true
+	/// </summary>
+	protected virtual bool IsReadyFromLogs() => true;
+
+	/// <summary>
+	/// ذخیره لاگ کامل موتور در %LOCALAPPDATA%\RahVPN\logs برای عیب‌یابی
+	/// </summary>
+	protected string SaveLogFile(string logs, string reason)
+	{
+		try
+		{
+			string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RahVPN", "logs");
+			System.IO.Directory.CreateDirectory(dir);
+			string safeName = string.Concat(LogTag.Split(System.IO.Path.GetInvalidFileNameChars()));
+			string file = System.IO.Path.Combine(dir, $"{safeName}-{reason}-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+			string header = $"engine={EngineName}\nargs={GetArguments()}\n----\n";
+			System.IO.File.WriteAllText(file, header + logs, new UTF8Encoding(false));
+			return file;
+		}
+		catch
+		{
+			return "(ذخیره نشد)";
+		}
+	}
+
+	protected virtual string LogTag => EngineName;
+
+	protected static string TailLines(string text, int count)
+	{
+		if (string.IsNullOrEmpty(text)) return text;
+		string[] lines = text.Replace("\r", "").Split('\n');
+		if (lines.Length <= count) return text;
+		return string.Join("\n", lines, lines.Length - count, count);
 	}
 
 	public void Dispose()
