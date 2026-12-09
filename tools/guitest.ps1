@@ -44,6 +44,18 @@ function Press($procId, [string[]]$names) {
 function Dump($procId) { foreach ($h in (All $procId)) { $t = [W]::Text($h); if ($t) { Log ("  [{0}] {1}" -f ([W]::Cls($h) -replace 'WindowsForms10\.','' -replace '\..*',''), ($t -replace "`r?`n",' | ').Substring(0,[Math]::Min(600,$t.Length))) } } }
 function Badge($procId) { foreach ($h in (All $procId)) { $t = [W]::Text($h); if ($t -like '●*') { return $t } }; '' }
 
+# --- Psiphon smoke (US runner) ---
+foreach ($c in @(@{n='psiphon-only';a='--psiphon-only';port=10917}, @{n='warp-psiphon';a="--masque --h2 --psiphon --psiphon-bind 127.0.0.1:10916";port=10916})) {
+  $d = "$env:TEMP\ps-$($c.n)"; New-Item -ItemType Directory -Force $d | Out-Null
+  $bind = if ($c.n -eq 'warp-psiphon') { 10926 } else { $c.port }
+  $args2 = "$($c.a) --psiphon-bin `"$PWD\engines\psiphon-tunnel-core.exe`" --psiphon-dir `"$d\psiphon`" --bind 127.0.0.1:$bind --scan turbo -4 --config `"$d\aether.toml`" --masque-config `"$d\aether-masque.toml`""
+  $pp = Start-Process -FilePath .\engines\aether.exe -ArgumentList $args2 -PassThru -NoNewWindow -RedirectStandardError "$env:TEMP\ps-$($c.n).err" -RedirectStandardOutput "$env:TEMP\ps-$($c.n).out"
+  $res = ''; $t0 = Get-Date
+  while (((Get-Date) - $t0).TotalSeconds -lt 90 -and -not $pp.HasExited) { Start-Sleep 3; $res = curl.exe -s -m 8 --socks5-hostname 127.0.0.1:$($c.port) http://www.cloudflare.com/cdn-cgi/trace; if ($res -match 'loc=') { break } }
+  Log "PSIPHON-SMOKE $($c.n) after $([int]((Get-Date)-$t0).TotalSeconds)s exited=$($pp.HasExited): $(($res -split "`n" | Select-String 'ip=|loc=|warp=') -join ' ')"
+  if ($pp.HasExited -or -not ($res -match 'loc=')) { Log "  err tail: $((Get-Content "$env:TEMP\ps-$($c.n).err","$env:TEMP\ps-$($c.n).out" -ErrorAction SilentlyContinue | Select-Object -Last 6) -join ' | ')" }
+  try { $pp.Kill() } catch {}
+}
 $p = Start-Process -FilePath .\VPN-Engine-v8.exe -PassThru
 Start-Sleep 8; Shot '01-opened'; Dump $p.Id
 for ($k=0; $k -lt 5; $k++) { if (Press $p.Id @('Yes','بله','OK')) { Start-Sleep 2 } }

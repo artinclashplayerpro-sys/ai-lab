@@ -98,8 +98,10 @@ internal sealed class Trace
 	{
 		try
 		{
+			// اتصال تازه (بدون استفادهٔ دوباره از اتصال قدیمیِ مستقیم)
 			using var h = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMilliseconds(timeoutMs) };
-			return Parse(await h.GetStringAsync("http://www.cloudflare.com/cdn-cgi/trace"));
+			h.DefaultRequestHeaders.ConnectionClose = true;
+			return Parse(await h.GetStringAsync("http://www.cloudflare.com/cdn-cgi/trace?r=" + Environment.TickCount));
 		}
 		catch { return null; }
 	}
@@ -117,14 +119,17 @@ internal sealed class Candidate : IDisposable
 	Candidate(string name, string args, int port, int delay)
 	{
 		Name = name; Port = port; this.delay = delay;
-		Foreign = name is "gool" or "mim" or "gool-classic";
-		Psiphon = name.StartsWith("psiphon");
+		Psiphon = name.Contains("psiphon");
+		Foreign = Psiphon || name is "gool" or "mim" or "gool-classic";
 		string id = Path.Combine(Paths.Root, "id", name);
 		Directory.CreateDirectory(id);
-		this.args = $"{args} --bind 127.0.0.1:{port} --scan turbo -4 --quick-reconnect --fragment --config \"{id}\\aether.toml\" --masque-config \"{id}\\aether-masque.toml\"";
+		// با --psiphon پروکسی خروجی خارجی روی --psiphon-bind است؛ تونل خود aether روی پورت دیگر
+		bool chained = args.Contains("--psiphon ");
+		if (Psiphon) args += $" --psiphon-dir \"{id}\\psiphon\"" + (chained ? $" --psiphon-bind 127.0.0.1:{port}" : "");
+		this.args = $"{args} --bind 127.0.0.1:{(chained ? port + 10 : port)} --scan turbo -4 --quick-reconnect --fragment --config \"{id}\\aether.toml\" --masque-config \"{id}\\aether-masque.toml\"";
 	}
 
-	internal string Title => Foreign ? "رفع فیلتر و تحریم کامل" : Psiphon ? "Psiphon" : Name == "wg" ? "WireGuard" : "MASQUE";
+	internal string Title => Foreign ? "رفع فیلتر و تحریم کامل" : Name == "wg" ? "WireGuard" : "MASQUE";
 
 	/// <summary>کاندیداهای یک حالت انتخابی.</summary>
 	internal static List<Candidate> For(Mode m)
@@ -142,8 +147,9 @@ internal sealed class Candidate : IDisposable
 		A(new[] { auto, Mode.Masque }, "masque-h3", "--masque", 10818, m == Mode.Auto ? 5 : 0);
 		if (hasPs)
 		{
-			A(new[] { auto, Mode.Psiphon }, "psiphon-reverse", $"--masque --psiphon-reverse --h2 {pb}", 10816, m == Mode.Auto ? 8 : 0);
-			A(new[] { auto, Mode.Psiphon }, "psiphon", $"--masque --psiphon-only {pb}", 10817, m == Mode.Auto ? 20 : 0);
+			// خروجی واقعاً خارجی (نه IP ایرانیِ WARP): aether → warp → psiphon → اینترنت
+			A(new[] { auto, fo, Mode.Psiphon }, "warp-psiphon", $"--masque --h2 --psiphon {pb}", 10816, 0);
+			A(new[] { auto, fo, Mode.Psiphon }, "psiphon", $"--psiphon-only {pb}", 10817, 0);
 		}
 		return l;
 	}
@@ -241,13 +247,18 @@ internal sealed class Tunnel : IDisposable
 			await Task.Delay(500, ct);
 		}
 		if (!TunUp()) throw new Exception("کارت شبکهٔ مجازی RahVPN ساخته نشد.");
-		for (int i = 0; i < 3; i++)
+		// تا وقتی ترافیک سیستم واقعاً از تونل نرود «متصل» اعلام نمی‌شود (جلوگیری از نشتی)
+		var sw = Stopwatch.StartNew(); Trace last = null;
+		while (sw.Elapsed.TotalSeconds < 25)
 		{
-			var t = await Trace.DirectAsync(10000);
-			if (t != null) return t;
+			last = await Trace.DirectAsync(8000);
+			if (last != null && (last.Ip == active.Trace.Ip || (!active.Psiphon && last.IsWarp))
+				&& !(active.Foreign && string.Equals(last.Loc, "IR", StringComparison.OrdinalIgnoreCase)))
+				return last;
+			if (singBox.Exited) break;
 			await Task.Delay(1500, ct);
 		}
-		return active.Trace;
+		throw new Exception($"ترافیک سیستم از تونل عبور نکرد (خروجی {last?.Loc}/{last?.Colo} warp={last?.Warp}). برنامهٔ VPN/پروکسی دیگر را ببندید. لاگ: " + Path.Combine(Paths.Logs, "sing-box.log"));
 	}
 
 	static bool TunUp() => NetworkInterface.GetAllNetworkInterfaces().Any(n => n.Name.IndexOf("RahVPN", StringComparison.OrdinalIgnoreCase) >= 0 && n.OperationalStatus == OperationalStatus.Up);
