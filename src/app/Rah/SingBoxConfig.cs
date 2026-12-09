@@ -18,10 +18,11 @@ internal static class SingBoxConfig
   "dns": {
     "servers": [
       { "type": "https", "tag": "dns-remote", "server": "1.1.1.1", "detour": "proxy" },
-      { "type": "udp", "tag": "dns-direct", "server": "178.22.122.100" },
+      { "type": "udp", "tag": "dns-direct", "server": "178.22.122.100", "detour": "direct-dns" },
+      { "type": "udp", "tag": "dns-engine", "server": "1.1.1.1", "detour": "direct-dns" },
       { "type": "local", "tag": "dns-local" }
     ],
-    "rules": [{ "process_name": {{procs}}, "server": "dns-local" }{{(irDns.Length > 0 ? ", " + irDns : "")}}],
+    "rules": [{ "process_name": {{procs}}, "server": "dns-engine" }{{(irDns.Length > 0 ? ", " + irDns : "")}}],
     "final": "dns-remote",
     "strategy": "ipv4_only"
   },
@@ -31,13 +32,14 @@ internal static class SingBoxConfig
   ],
   "outbounds": [
     { "type": "socks", "tag": "proxy", "server": "127.0.0.1", "server_port": {{socksPort}} },
-    { "type": "direct", "tag": "direct" }
+    { "type": "direct", "tag": "direct" },
+    { "type": "direct", "tag": "direct-dns", "connect_timeout": "5s" }
   ],
   "route": {
     "rules": [
-      { "process_name": {{procs}}, "outbound": "direct" },
       { "action": "sniff" },
       { "protocol": "dns", "action": "hijack-dns" },
+      { "process_name": {{procs}}, "outbound": "direct" },
       { "ip_cidr": ["224.0.0.0/3", "255.255.255.255/32"], "action": "reject" },
       { "ip_version": 6, "action": "reject" },
       { "ip_is_private": true, "outbound": "direct" }{{irRoute}}
