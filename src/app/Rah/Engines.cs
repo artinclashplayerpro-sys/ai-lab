@@ -33,6 +33,33 @@ internal sealed class Proc : IDisposable
 	}
 	void Write(string l) { if (l != null) lock (log) try { log.WriteLine(l); } catch { } }
 	internal bool Exited { get { try { return p.HasExited; } catch { return true; } } }
+	[DllImport("kernel32.dll")] static extern bool AttachConsole(uint pid);
+	[DllImport("kernel32.dll")] static extern bool FreeConsole();
+	[DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(IntPtr h, bool add);
+	[DllImport("kernel32.dll")] static extern bool GenerateConsoleCtrlEvent(uint ev, uint group);
+	static readonly object ctrlLock = new object();
+	/// <summary>بستن مؤدبانه با Ctrl+C تا sing-box مسیرها، DNS و آداپتور TUN را خودش پاک کند؛ بعد از ۵ ثانیه بستن اجباری.</summary>
+	internal void StopGracefully()
+	{
+		try
+		{
+			if (p.HasExited) return;
+			lock (ctrlLock)
+			{
+				FreeConsole();
+				if (AttachConsole((uint)p.Id))
+				{
+					SetConsoleCtrlHandler(IntPtr.Zero, true);
+					GenerateConsoleCtrlEvent(0, 0);
+					p.WaitForExit(5000);
+					FreeConsole();
+					SetConsoleCtrlHandler(IntPtr.Zero, false);
+				}
+			}
+		}
+		catch { }
+		Dispose();
+	}
 	public void Dispose()
 	{
 		// کل درخت پردازش: psiphon-tunnel-core فرزند aether است و اگر زنده بماند قفل پوشهٔ دادهٔ Psiphon را نگه می‌دارد
@@ -47,7 +74,7 @@ internal sealed class Proc : IDisposable
 	/// <summary>پردازش‌های جامانده از اجرای قبلی (مثلاً بعد از کرش) که از پوشهٔ engines ما اجرا شده‌اند.</summary>
 	internal static void KillStrays()
 	{
-		foreach (var n in new[] { "psiphon-tunnel-core", "aether" })
+		foreach (var n in new[] { "sing-box", "psiphon-tunnel-core", "aether" })
 			foreach (var x in Process.GetProcessesByName(n))
 				try { if (x.MainModule.FileName.StartsWith(Paths.Engine(""), StringComparison.OrdinalIgnoreCase)) { x.Kill(); x.WaitForExit(3000); } } catch { } finally { x.Dispose(); }
 	}
@@ -334,8 +361,29 @@ internal sealed class Tunnel : IDisposable
 
 	public void Dispose()
 	{
-		singBox?.Dispose(); singBox = null;
+		bool had = singBox != null;
+		singBox?.StopGracefully(); singBox = null;
 		active?.Dispose(); active = null;
+		if (had) NetFix.Cleanup(false);
+	}
+}
+
+/// <summary>پاک‌سازی شبکه بعد از قطع یا کرش: مسیرهای جامانده روی RahVPN، کش DNS و کش مسیر ویندوز.</summary>
+internal static class NetFix
+{
+	internal static void Cleanup(bool full)
+	{
+		if (full) Proc.KillStrays();
+		Run("powershell", "-NoProfile -NonInteractive -Command \"Get-NetRoute -InterfaceAlias 'RahVPN*' -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue; "
+			+ "Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Where-Object { $_.Comment -like '*sing-box*' } | Remove-DnsClientNrptRule -Force -ErrorAction SilentlyContinue\"");
+		Run("ipconfig", "/flushdns");
+		Run("netsh", "interface ip delete destinationcache");
+		Run("netsh", "interface ipv6 delete destinationcache");
+		if (full) Run("netsh", "winhttp reset proxy");
+	}
+	static void Run(string exe, string args)
+	{
+		try { using var k = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true }); k.WaitForExit(15000); } catch { }
 	}
 }
 

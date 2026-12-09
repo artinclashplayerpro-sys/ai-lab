@@ -11,7 +11,7 @@ namespace Rah;
 
 internal sealed class MainForm : Form
 {
-	internal const string Version = "0.10.3";
+	internal const string Version = "0.10.4";
 	const string Telegram = "https://t.me/rahvpnconnect";
 	static readonly Color Bg = Color.FromArgb(15, 23, 42), Card = Color.FromArgb(30, 41, 59), Fg = Color.FromArgb(226, 232, 240),
 		Dim = Color.FromArgb(148, 163, 184), Green = Color.FromArgb(34, 197, 94), Red = Color.FromArgb(239, 68, 68), Amber = Color.FromArgb(245, 158, 11), Blue = Color.FromArgb(59, 130, 246);
@@ -77,11 +77,22 @@ internal sealed class MainForm : Form
 			Font = new Font("Segoe UI", 8.5f), Bounds = new Rectangle(20, 480, 380, 112), RightToLeft = RightToLeft.Yes };
 		Controls.Add(logBox);
 
-		var about = new LinkLabel { Text = "درباره ما (کانال تلگرام)", LinkColor = Blue, ActiveLinkColor = Fg, Bounds = new Rectangle(20, 604, 380, 24), TextAlign = ContentAlignment.MiddleCenter };
+		var about = new LinkLabel { Text = "درباره ما (کانال تلگرام)", LinkColor = Blue, ActiveLinkColor = Fg, Bounds = new Rectangle(210, 604, 190, 24), TextAlign = ContentAlignment.MiddleCenter };
 		about.LinkClicked += (s, e) => { try { System.Diagnostics.Process.Start(Telegram); } catch { Clipboard.SetText(Telegram); } };
 		Controls.Add(about);
+		var fix = new LinkLabel { Text = "ترمیم اینترنت سیستم", LinkColor = Blue, ActiveLinkColor = Fg, Bounds = new Rectangle(20, 604, 190, 24), TextAlign = ContentAlignment.MiddleCenter };
+		fix.LinkClicked += async (s, e) =>
+		{
+			if (busy) return;
+			if (tunnel != null) Disconnect();
+			fix.Enabled = false; Log("ترمیم شبکه: بستن موتورهای جامانده، پاک کردن مسیرها و DNS…");
+			await Task.Run(() => NetFix.Cleanup(true));
+			Log("ترمیم شبکه انجام شد."); fix.Enabled = true;
+		};
+		Controls.Add(fix);
 
 		LoadSettings();
+		Task.Run(() => { Proc.KillStrays(); NetFix.Cleanup(false); }); // بعد از کرش قبلی
 		watch.Tick += (s, e) => { if (tunnel != null && !busy && !tunnel.Alive) { Log("اتصال افتاد؛ اتصال دوباره…"); _ = Reconnect(); } };
 		remoteTimer.Tick += async (s, e) => await CheckRemote();
 		beatTimer.Tick += async (s, e) => await Beat();
