@@ -11,7 +11,7 @@ namespace Rah;
 
 internal sealed class MainForm : Form
 {
-	internal const string Version = "0.10.4";
+	internal const string Version = "0.10.5";
 	const string Telegram = "https://t.me/rahvpnconnect";
 	static readonly Color Bg = Color.FromArgb(15, 23, 42), Card = Color.FromArgb(30, 41, 59), Fg = Color.FromArgb(226, 232, 240),
 		Dim = Color.FromArgb(148, 163, 184), Green = Color.FromArgb(34, 197, 94), Red = Color.FromArgb(239, 68, 68), Amber = Color.FromArgb(245, 158, 11), Blue = Color.FromArgb(59, 130, 246);
@@ -92,6 +92,16 @@ internal sealed class MainForm : Form
 			await Task.Run(() => NetFix.Cleanup(true));
 			Log("ترمیم شبکه انجام شد."); fix.Enabled = true;
 		};
+		var split = new ToolStripMenuItem("جداسازی تونل (برنامه‌ها و سایت‌ها)…");
+		split.Click += async (s, e) =>
+		{
+			using var f = new SplitForm();
+			f.ShowDialog(this);
+			if (!f.Changed) return;
+			Log(Split.Active ? $"جداسازی تونل: {Split.Apps.Count} برنامه، {Split.Domains.Count} سایت ({(Split.OnlyMode ? "فقط این‌ها از تونل" : "این‌ها مستقیم")})" : "جداسازی تونل خاموش شد");
+			if (tunnel != null && !busy) { Log("اعمال روی اتصال فعلی…"); await Reconnect(); }
+		};
+		settingsMenu.Items.Add(split);
 		settingsMenu.Items.Add(fix);
 		var gear = new Button { Text = "⚙", Font = new Font("Segoe UI Symbol", 12f), ForeColor = Dim, BackColor = Bg, FlatStyle = FlatStyle.Flat, Bounds = new Rectangle(360, 56, 36, 30), TabStop = false, Cursor = Cursors.Hand };
 		gear.FlatAppearance.BorderSize = 0; gear.AccessibleName = "تنظیمات";
@@ -99,7 +109,7 @@ internal sealed class MainForm : Form
 		gear.Click += (s, e) => settingsMenu.Show(gear, new Point(0, gear.Height));
 		Controls.Add(gear);
 
-		LoadSettings();
+		LoadSettings(); Split.Load();
 		Task.Run(() => { Proc.KillStrays(); NetFix.Cleanup(false); }); // بعد از کرش قبلی
 		watch.Tick += (s, e) => { if (tunnel != null && !busy && !tunnel.Alive) { Log("اتصال افتاد؛ اتصال دوباره…"); _ = Reconnect(); } };
 		remoteTimer.Tick += async (s, e) => await CheckRemote();

@@ -335,7 +335,7 @@ internal sealed class Tunnel : IDisposable
 		active = await RaceAsync(mode, log, ct) ?? throw new Exception("هیچ روشی وصل نشد. لاگ‌ها: " + Paths.Logs);
 		log.Report($"برنده: {active.Name} ({active.Title}) — راه‌اندازی تونل سراسری…");
 		string cfg = Path.Combine(Paths.Root, "sing-box.json");
-		File.WriteAllText(cfg, SingBoxConfig.Build(active.Port, irDirect), new UTF8Encoding(false));
+		File.WriteAllText(cfg, SingBoxConfig.Build(active.Port, irDirect, System.IO.Path.GetFileName(System.Windows.Forms.Application.ExecutablePath), Split.Apps.ToArray(), Split.Domains.ToArray(), Split.OnlyMode), new UTF8Encoding(false));
 		singBox = new Proc(Paths.Engine("sing-box.exe"), $"run -c \"{cfg}\"", "sing-box");
 		for (int i = 0; i < 40 && !TunUp(); i++)
 		{

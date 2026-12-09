@@ -56,6 +56,10 @@ foreach ($c in @(@{n='psiphon-only';a='--psiphon-only';port=10917}, @{n='warp-ps
   if ($pp.HasExited -or -not ($res -match 'loc=')) { Log "  err tail: $((Get-Content "$env:TEMP\ps-$($c.n).err","$env:TEMP\ps-$($c.n).out" -ErrorAction SilentlyContinue | Select-Object -Last 6) -join ' | ')" }
   try { $pp.Kill() } catch {}
 }
+$directIp = (curl.exe -4 -s -m 10 https://icanhazip.com).Trim()
+Log "direct ip before connect: $directIp"
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\RahVPN" | Out-Null
+Set-Content -Path "$env:LOCALAPPDATA\RahVPN\split.txt" -Value @("mode=bypass", "dom:icanhazip.com") -Encoding utf8
 $p = Start-Process -FilePath .\VPN-Engine-v8.exe -PassThru
 Start-Sleep 8; Shot '01-opened'; Dump $p.Id
 for ($k=0; $k -lt 5; $k++) { if (Press $p.Id @('Yes','بله','OK')) { Start-Sleep 2 } }
@@ -79,6 +83,8 @@ if ($connected) {
   $tr = curl.exe -s -m 15 https://www.cloudflare.com/cdn-cgi/trace | Select-String '^(ip|colo|loc|warp)='
   Log "system-wide trace (no proxy, through TUN): $($tr -join ' ')"
   Log "leak check ipv4: $(curl.exe -4 -s -m 10 https://api.ipify.org)  ipv6: $(curl.exe -6 -s -m 10 https://api6.ipify.org)  any: $(curl.exe -s -m 10 https://api64.ipify.org)"
+  $splitIp = (curl.exe -4 -s -m 10 https://icanhazip.com).Trim(); $tunIp = (curl.exe -4 -s -m 10 https://api.ipify.org).Trim()
+  Log "split test: icanhazip.com (bypass) = $splitIp, direct = $directIp, tunnel = $tunIp, SPLIT_OK=$($splitIp -eq $directIp -and $tunIp -ne $directIp)"
   Log "dns leak check: $((Resolve-DnsName whoami.akamai.net -Type A -ErrorAction SilentlyContinue | Select-Object -First 1).IPAddress)"
   $null = Press $p.Id @('سنجش وضعیت')
   Start-Sleep 20; Shot '05-after-check'; Dump $p.Id
@@ -92,4 +98,8 @@ if ($connected) {
 }
 Get-ChildItem "$env:LOCALAPPDATA\RahVPN\logs" -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName shots\ }
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep 2
+Set-Content -Path "$env:LOCALAPPDATA\RahVPN\split.txt" -Value @("mode=bypass", "app:curl.exe", "dom:icanhazip.com", "dom:aparat.com") -Encoding utf8
+$sp = Start-Process -FilePath .\VPN-Engine-v8.exe -ArgumentList '--split-ui' -PassThru; Start-Sleep 12; Shot '08-split-apps'
+Stop-Process -Id $sp.Id -Force -ErrorAction SilentlyContinue
 Get-Process aether, sing-box, psiphon-tunnel-core -ErrorAction SilentlyContinue | Stop-Process -Force

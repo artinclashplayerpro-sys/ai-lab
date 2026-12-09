@@ -33,6 +33,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           & engines/sing-box.exe check -c sb-full.json 2>&1 | Tee-Object -Append singbox-check.log
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          dotnet run --project tools/cfgtest/cfgtest.csproj --configfile NuGet.Config -- split > sb-split.json
+          dotnet run --project tools/cfgtest/cfgtest.csproj --configfile NuGet.Config -- only > sb-only.json
+          & engines/sing-box.exe check -c sb-split.json 2>&1 | Tee-Object -Append singbox-check.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & engines/sing-box.exe check -c sb-only.json 2>&1 | Tee-Object -Append singbox-check.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           "SINGBOX CONFIG OK" | Tee-Object -Append singbox-check.log
       - name: Engine help output
         shell: pwsh
