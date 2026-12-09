@@ -113,7 +113,7 @@ internal sealed class Candidate : IDisposable
 	internal readonly string Name; internal readonly int Port; internal readonly bool Foreign, Psiphon;
 	readonly string args; readonly int delay;
 	Proc proc;
-	internal Trace Trace; internal string Why;
+	internal Trace Trace; internal string Why; internal volatile string Stage;
 	internal TimeSpan Took;
 
 	Candidate(string name, string args, int port, int delay)
@@ -172,6 +172,7 @@ internal sealed class Candidate : IDisposable
 				{
 					// Psiphon بار اول فهرست سرورها را می‌گیرد و گاهی زود می‌بندد؛ دوباره امتحان کن
 					if (!Psiphon || ++restarts > 3) { Why = "موتور بسته شد"; return false; }
+					Stage = $"تلاش دوباره {restarts}";
 					proc.Dispose(); await Task.Delay(1000, ct);
 					proc = new Proc(Paths.Engine("aether.exe"), args, "aether-" + Name);
 					continue;
@@ -182,6 +183,7 @@ internal sealed class Candidate : IDisposable
 				// (WARP عادی IP هم‌منطقهٔ کاربر می‌دهد و سایت‌های تحریمی آن را ایران می‌بینند)
 				if ((Foreign || Psiphon) && string.Equals(t.Loc, "IR", StringComparison.OrdinalIgnoreCase))
 				{
+					Stage = "خروجی ایران";
 					if (++irHits >= 3) { Why = "خروجی ایران بود (برای تحریم رد شد)"; return false; }
 					continue;
 				}
@@ -216,12 +218,23 @@ internal sealed class Tunnel : IDisposable
 		var tasks = all.ToDictionary(c => c.RunAsync(race.Token), c => c);
 		var pending = tasks.Keys.ToList();
 		Candidate winner = null, fallback = null;
-		DateTime graceEnd = DateTime.MaxValue;
+		DateTime graceEnd = DateTime.MaxValue, start = DateTime.UtcNow, deadline = start.AddSeconds(90);
 		while (pending.Count > 0 && winner == null)
 		{
-			var wait = graceEnd == DateTime.MaxValue ? Task.Delay(-1, race.Token) : Task.Delay(Math.Max(0, (int)(graceEnd - DateTime.UtcNow).TotalMilliseconds), race.Token);
-			var done = await Task.WhenAny(pending.Cast<Task>().Append(wait));
-			if (done == wait) break;
+			var until = graceEnd < deadline ? graceEnd : deadline;
+			var wait = Task.Delay(Math.Max(0, (int)(until - DateTime.UtcNow).TotalMilliseconds), race.Token);
+			var tick = Task.Delay(10000, race.Token);
+			var done = await Task.WhenAny(pending.Cast<Task>().Append(wait).Append(tick));
+			if (done == tick)
+			{
+				log.Report($"… {(DateTime.UtcNow - start).TotalSeconds:0} ثانیه — هنوز تلاش: " + string.Join("، ", pending.Select(t => tasks[t]).Select(x => x.Stage == null ? x.Name : $"{x.Name} ({x.Stage})")));
+				continue;
+			}
+			if (done == wait)
+			{
+				if (fallback == null) log.Report("زمان ۹۰ ثانیه تمام شد؛ این روش‌ها روی اینترنت شما وصل نشدند: " + string.Join("، ", pending.Select(t => tasks[t].Name)));
+				break;
+			}
 			var dt = (Task<bool>)done;
 			pending.Remove(dt);
 			var c = tasks[dt];
