@@ -46,9 +46,11 @@ class RahVpnService : VpnService() {
         val cancelled = { my != gen }
         State.set(State.S.Connecting, "همهٔ روش‌ها هم‌زمان امتحان می‌شوند…")
         Candidate.killStale(this)
-        val w = Candidate.race(this, mode, { State.log(it) }, cancelled)
+        val region = if (mode == Mode.Psiphon) App.prefs(this).getString("psiphonRegion", "")?.takeIf { it.isNotEmpty() } else null
+        if (region != null) State.log("کشور سایفون: ${MainActivity.regionName(region)}")
+        val w = Candidate.race(this, mode, region, { State.log(it) }, cancelled)
         if (cancelled()) { w?.dispose(); return }
-        if (w == null) { fail(my, "هیچ روشی وصل نشد"); return }
+        if (w == null) { fail(my, "هیچ روشی وصل نشد. لاگ‌ها: ${File(filesDir, "logs").path}"); return }
         synchronized(this) {
             if (cancelled()) { w.dispose(); return }
             active = w
@@ -94,7 +96,7 @@ class RahVpnService : VpnService() {
      */
     private fun verifyTunnel(w: Candidate, my: Int): Trace? {
         val cm = getSystemService(ConnectivityManager::class.java)
-        val end = System.currentTimeMillis() + 25_000
+        val end = System.currentTimeMillis() + if (w.psiphon) 60_000 else 25_000   // Psiphon بعد از عوض شدن مسیرها دوباره وصل می‌شود
         var last: Trace? = null
         while (System.currentTimeMillis() < end && my == gen) {
             @Suppress("DEPRECATION")
@@ -136,7 +138,9 @@ class RahVpnService : VpnService() {
         try { tun?.close() } catch (_: Exception) { }
         tun = null
         active?.dispose(); active = null
-        Candidate.killStale(this)
+        // هر موتور جامانده (حتی از نسل قبلی که هنوز در مسابقه بود) — تا اتصال دوباره پورت/پوشهٔ قفل‌شده نبیند
+        val n = Candidate.killStale(this)
+        android.util.Log.i("RahVPN", "RAH_TEARDOWN stale_killed=$n")
         if (msg != null) { State.set(State.S.Off, msg); State.log(msg) }
     }
 

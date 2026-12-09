@@ -32,11 +32,19 @@ class MainActivity : Activity() {
     companion object {
         val BG = Color.rgb(15, 23, 42); val CARD = Color.rgb(30, 41, 59); val FG = Color.rgb(226, 232, 240); val DIM = Color.rgb(148, 163, 184)
         val GREEN = Color.rgb(34, 197, 94); val RED = Color.rgb(239, 68, 68); val AMBER = Color.rgb(245, 158, 11); val BLUE = Color.rgb(59, 130, 246)
-        val MODES = arrayOf("خودکار (اولویت با رفع فیلتر و تحریم)", "رفع فیلتر و تحریم کامل", "WireGuard (سریع)", "MASQUE (پایدار)", "Psiphon")
+        val MODES = arrayOf("خودکار (اولویت با خروجی غیرایرانی)", "اتصال با NAT64 (نیاز به IPv6)", "WireGuard (سریع)", "MASQUE (پایدار)", "Psiphon")
+        /** کشورهای خروجی Psiphon (همان فهرست MainForm.cs)؛ کد خالی = خودکار */
+        val REGIONS = arrayOf(
+            "" to "کشور: خودکار", "DE" to "آلمان", "NL" to "هلند", "GB" to "انگلستان", "FR" to "فرانسه", "US" to "آمریکا", "CA" to "کانادا",
+            "SE" to "سوئد", "FI" to "فنلاند", "NO" to "نروژ", "DK" to "دانمارک", "CH" to "سوئیس", "AT" to "اتریش", "BE" to "بلژیک",
+            "IE" to "ایرلند", "ES" to "اسپانیا", "IT" to "ایتالیا", "PL" to "لهستان", "CZ" to "چک", "RO" to "رومانی", "RS" to "صربستان",
+            "LT" to "لیتوانی", "JP" to "ژاپن", "SG" to "سنگاپور", "IN" to "هند", "ID" to "اندونزی", "AU" to "استرالیا")
+        fun regionName(code: String) = REGIONS.firstOrNull { it.first == code }?.second ?: code
     }
 
     private lateinit var badge: TextView; private lateinit var banner: TextView; private lateinit var power: PowerButton
     private lateinit var method: TextView; private lateinit var info: TextView; private lateinit var mode: Spinner
+    private lateinit var region: Spinner; private lateinit var v6warn: TextView
     private lateinit var logView: TextView; private lateinit var logScroll: ScrollView
     private var bannerUrl: String? = null
     private val refresh: () -> Unit = { render() }
@@ -75,20 +83,25 @@ class MainActivity : Activity() {
 
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = card(); setPadding(dp(14), dp(10), dp(14), dp(10)) }
         panel.addView(tv("حالت اتصال", 12f, DIM))
-        mode = Spinner(this).apply {
-            setPopupBackgroundDrawable(ColorDrawable(CARD))
-            adapter = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_spinner_item, MODES) {
-                override fun getView(p: Int, v: View?, g: ViewGroup) = (super.getView(p, v, g) as TextView).apply { setTextColor(FG); textSize = 15f; textDirection = View.TEXT_DIRECTION_RTL }
-                override fun getDropDownView(p: Int, v: View?, g: ViewGroup) = (super.getDropDownView(p, v, g) as TextView).apply {
-                    setTextColor(FG); textSize = 15f; setPadding(dp(14), dp(12), dp(14), dp(12)); textDirection = View.TEXT_DIRECTION_RTL }
-            }
+        mode = spinner(MODES).apply {
             setSelection(App.prefs(this@MainActivity).getInt("mode", 0).coerceIn(0, MODES.size - 1))
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(a: AdapterView<*>?, v: View?, pos: Int, id: Long) { App.prefs(this@MainActivity).edit().putInt("mode", pos).apply() }
+                override fun onItemSelected(a: AdapterView<*>?, v: View?, pos: Int, id: Long) { App.prefs(this@MainActivity).edit().putInt("mode", pos).apply(); updateMode() }
                 override fun onNothingSelected(a: AdapterView<*>?) {}
             }
         }
+        region = spinner(REGIONS.map { if (it.first.isEmpty()) it.second else "${it.second} (${it.first})" }.toTypedArray()).apply {
+            val saved = App.prefs(this@MainActivity).getString("psiphonRegion", "") ?: ""
+            setSelection(REGIONS.indexOfFirst { it.first == saved }.coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(a: AdapterView<*>?, v: View?, pos: Int, id: Long) { App.prefs(this@MainActivity).edit().putString("psiphonRegion", REGIONS[pos].first).apply() }
+                override fun onNothingSelected(a: AdapterView<*>?) {}
+            }
+        }
+        v6warn = tv("⚠ این اینترنت IPv6 عمومی ندارد؛ روش‌های NAT64 احتمالاً وصل نمی‌شوند.", 12f, AMBER).apply { visibility = View.GONE; textDirection = View.TEXT_DIRECTION_RTL }
         panel.addView(mode, LinearLayout.LayoutParams(-1, -2))
+        panel.addView(region, LinearLayout.LayoutParams(-1, -2))
+        panel.addView(v6warn, LinearLayout.LayoutParams(-1, -2))
         root.addView(panel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
         logView = tv("", 11f, DIM).apply { setPadding(dp(10), dp(8), dp(10), dp(8)); textDirection = View.TEXT_DIRECTION_ANY_RTL }
@@ -100,16 +113,39 @@ class MainActivity : Activity() {
         root.addView(about, LinearLayout.LayoutParams(-1, -2))
         setContentView(root)
 
+        updateMode()
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
         handleIntent(intent)
     }
 
+    private fun spinner(items: Array<String>) = Spinner(this).apply {
+        setPopupBackgroundDrawable(ColorDrawable(CARD))
+        adapter = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_spinner_item, items) {
+            override fun getView(p: Int, v: View?, g: ViewGroup) = (super.getView(p, v, g) as TextView).apply { setTextColor(FG); textSize = 15f; textDirection = View.TEXT_DIRECTION_RTL }
+            override fun getDropDownView(p: Int, v: View?, g: ViewGroup) = (super.getDropDownView(p, v, g) as TextView).apply {
+                setTextColor(FG); textSize = 15f; setPadding(dp(14), dp(12), dp(14), dp(12)); textDirection = View.TEXT_DIRECTION_RTL }
+        }
+    }
+
+    /** انتخاب کشور فقط در حالت Psiphon؛ هشدار IPv6 فقط در حالت NAT64. */
+    private fun updateMode() {
+        if (!::region.isInitialized || !::v6warn.isInitialized) return
+        val m = Mode.values()[mode.selectedItemPosition]
+        region.visibility = if (m == Mode.Psiphon) View.VISIBLE else View.GONE
+        v6warn.visibility = if (m == Mode.Foreign && !Candidate.hasIPv6(this)) View.VISIBLE else View.GONE
+    }
+
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleIntent(intent) }
 
-    /** برای تست خودکار: am start ... --ez autoconnect true [--ei mode N] | --ez disconnect true */
+    /** برای تست خودکار: am start ... --ez autoconnect true [--ei mode N] [--es region XX] | --ez disconnect true */
     private fun handleIntent(i: Intent?) {
         if (i == null) return
         if (i.hasExtra("mode")) mode.setSelection(i.getIntExtra("mode", 0).coerceIn(0, MODES.size - 1))
+        if (i.hasExtra("region")) {   // تست خودکار: --es region DE
+            val code = i.getStringExtra("region") ?: ""
+            val idx = REGIONS.indexOfFirst { it.first == code }.coerceAtLeast(0)
+            region.setSelection(idx); App.prefs(this).edit().putString("psiphonRegion", REGIONS[idx].first).commit()
+        }
         if (i.getBooleanExtra("disconnect", false)) { i.removeExtra("disconnect"); RahVpnService.stop(this) }
         if (i.getBooleanExtra("autoconnect", false) && State.status == State.S.Off) { i.removeExtra("autoconnect"); connect() }
     }
@@ -142,7 +178,7 @@ class MainActivity : Activity() {
         }
         method.text = if (State.status == State.S.On) State.title else ""
         info.text = State.info
-        mode.isEnabled = State.status == State.S.Off
+        mode.isEnabled = State.status == State.S.Off; region.isEnabled = mode.isEnabled
         logView.text = synchronized(State.logs) { State.logs.joinToString("\n") }
         logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
         renderRemote()
