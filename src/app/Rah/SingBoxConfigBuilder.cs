@@ -118,218 +118,71 @@ internal class SingBoxConfigBuilder
 	internal void Build(string outputPath)
 	{
 		string json = BuildJson();
-		File.WriteAllText(outputPath, json, Encoding.UTF8);
+		File.WriteAllText(outputPath, json, new UTF8Encoding(false)); // بدون BOM؛ sing-box با BOM خطا می‌دهد
 	}
 
 	/// <summary>
-	/// ساخت JSON config به صورت string
+	/// ساخت JSON config به صورت string (قالب جدید sing-box 1.12+ / 1.14.7)
+	/// قالب قدیمی (inet4_address، geoip، outbound های dns/block، DNS قدیمی) در 1.14 حذف شده و sing-box را از کار می‌انداخت.
 	/// </summary>
 	internal string BuildJson()
 	{
+		var iran = iranianDomains.Concat(directDomains)
+			.Select(d => d.Trim().Trim('.'))
+			.Where(d => d.Length > 0)
+			.Distinct().ToList();
+		var engineProcs = new List<string> { "aether.exe", "aether", "sing-box.exe", "sing-box" };
+		var directProcs = engineProcs.Concat(directProcessNames).Distinct().ToList();
+
 		StringBuilder sb = new StringBuilder();
 		sb.AppendLine("{");
-
-		// Log section
-		sb.AppendLine("  \"log\": {");
-		sb.AppendLine($"    \"level\": \"{logLevel}\",");
-		sb.AppendLine("    \"timestamp\": true");
+		sb.AppendLine($"  \"log\": {{ \"level\": {Q(logLevel)}, \"timestamp\": true }},");
+		sb.AppendLine("  \"dns\": {");
+		sb.AppendLine("    \"servers\": [");
+		sb.AppendLine("      { \"type\": \"https\", \"tag\": \"dns-remote\", \"server\": \"1.1.1.1\", \"detour\": \"proxy\" },");
+		sb.AppendLine("      { \"type\": \"udp\", \"tag\": \"dns-direct\", \"server\": \"178.22.122.100\" },");
+		sb.AppendLine("      { \"type\": \"local\", \"tag\": \"dns-local\" }");
+		sb.AppendLine("    ],");
+		sb.AppendLine("    \"rules\": [");
+		sb.AppendLine($"      {{ \"domain_suffix\": {Arr(iran)}, \"server\": \"dns-direct\" }}");
+		sb.AppendLine("    ],");
+		sb.AppendLine("    \"final\": \"dns-remote\",");
+		sb.AppendLine("    \"strategy\": \"ipv4_only\"");
 		sb.AppendLine("  },");
-
-		// DNS section
-		BuildDnsSection(sb);
-		sb.AppendLine(",");
-
-		// Inbounds section
-		BuildInboundsSection(sb);
-		sb.AppendLine(",");
-
-		// Outbounds section
-		BuildOutboundsSection(sb);
-		sb.AppendLine(",");
-
-		// Route section
-		BuildRouteSection(sb);
-
+		sb.AppendLine("  \"inbounds\": [");
+		sb.AppendLine("    {");
+		sb.AppendLine("      \"type\": \"tun\", \"tag\": \"tun-in\",");
+		sb.AppendLine($"      \"interface_name\": {Q(tunInterfaceName)},");
+		sb.AppendLine($"      \"address\": [{Q(tunIPv4)}],");
+		sb.AppendLine($"      \"mtu\": {mtu},");
+		sb.AppendLine("      \"auto_route\": true, \"strict_route\": true, \"stack\": \"system\"");
+		sb.AppendLine("    }");
+		sb.AppendLine("  ],");
+		sb.AppendLine("  \"outbounds\": [");
+		sb.AppendLine($"    {{ \"type\": \"socks\", \"tag\": \"proxy\", \"server\": {Q(socksProxyAddress)}, \"server_port\": {socksProxyPort} }},");
+		sb.AppendLine("    { \"type\": \"direct\", \"tag\": \"direct\" }");
+		sb.AppendLine("  ],");
+		sb.AppendLine("  \"route\": {");
+		sb.AppendLine("    \"rules\": [");
+		var rules = new List<string>();
+		rules.Add($"      {{ \"process_name\": {Arr(directProcs)}, \"outbound\": \"direct\" }}");
+		if (enableSniff) rules.Add("      { \"action\": \"sniff\" }");
+		rules.Add("      { \"protocol\": \"dns\", \"action\": \"hijack-dns\" }");
+		rules.Add("      { \"ip_cidr\": [\"224.0.0.0/3\", \"255.255.255.255/32\"], \"action\": \"reject\" }");
+		rules.Add("      { \"ip_is_private\": true, \"outbound\": \"direct\" }");
+		if (proxyProcessNames.Count > 0) rules.Add($"      {{ \"process_name\": {Arr(proxyProcessNames)}, \"outbound\": \"proxy\" }}");
+		if (proxyDomains.Count > 0) rules.Add($"      {{ \"domain_suffix\": {Arr(proxyDomains.Select(d => d.Trim('.')))}, \"outbound\": \"proxy\" }}");
+		if (iran.Count > 0) rules.Add($"      {{ \"domain_suffix\": {Arr(iran)}, \"outbound\": \"direct\" }}");
+		sb.AppendLine(string.Join(",\n", rules));
+		sb.AppendLine("    ],");
+		sb.AppendLine("    \"final\": \"proxy\",");
+		sb.AppendLine("    \"auto_detect_interface\": true,");
+		sb.AppendLine("    \"default_domain_resolver\": \"dns-local\"");
+		sb.AppendLine("  }");
 		sb.AppendLine("}");
 		return sb.ToString();
 	}
 
-	private void BuildDnsSection(StringBuilder sb)
-	{
-		sb.AppendLine("  \"dns\": {");
-		sb.AppendLine("    \"servers\": [");
-		
-		// DNS سرور خارجی (از طریق proxy)
-		sb.AppendLine("      {");
-		sb.AppendLine("        \"tag\": \"dns-remote\",");
-		sb.AppendLine("        \"address\": \"https://1.1.1.1/dns-query\",");
-		sb.AppendLine("        \"address_resolver\": \"dns-direct\",");
-		sb.AppendLine("        \"detour\": \"proxy\"");
-		sb.AppendLine("      },");
-		
-		// DNS سرور داخلی (مستقیم)
-		sb.AppendLine("      {");
-		sb.AppendLine("        \"tag\": \"dns-direct\",");
-		sb.AppendLine("        \"address\": \"178.22.122.100\",");
-		sb.AppendLine("        \"detour\": \"direct\"");
-		sb.AppendLine("      },");
-		
-		// DNS محلی برای bootstrap
-		sb.AppendLine("      {");
-		sb.AppendLine("        \"tag\": \"dns-local\",");
-		sb.AppendLine("        \"address\": \"local\",");
-		sb.AppendLine("        \"detour\": \"direct\"");
-		sb.AppendLine("      }");
-		
-		sb.AppendLine("    ],");
-		sb.AppendLine("    \"rules\": [");
-		
-		// قوانین DNS برای دامنه‌های ایرانی
-		if (iranianDomains.Count > 0)
-		{
-			sb.AppendLine("      {");
-			sb.Append("        \"domain_suffix\": [");
-			sb.Append(string.Join(", ", iranianDomains.Select(d => $"\"{d}\"")));
-			sb.AppendLine("],");
-			sb.AppendLine("        \"server\": \"dns-direct\"");
-			sb.AppendLine("      },");
-		}
-		
-		// GeoIP ایران
-		sb.AppendLine("      {");
-		sb.AppendLine("        \"outbound\": \"direct\",");
-		sb.AppendLine("        \"server\": \"dns-direct\"");
-		sb.AppendLine("      }");
-		
-		sb.AppendLine("    ],");
-		sb.AppendLine("    \"final\": \"dns-remote\",");
-		sb.AppendLine("    \"strategy\": \"ipv4_only\",");
-		sb.AppendLine("    \"disable_cache\": false,");
-		sb.AppendLine("    \"disable_expire\": false");
-		sb.AppendLine("  }");
-	}
-
-	private void BuildInboundsSection(StringBuilder sb)
-	{
-		sb.AppendLine("  \"inbounds\": [");
-		sb.AppendLine("    {");
-		sb.AppendLine("      \"type\": \"tun\",");
-		sb.AppendLine("      \"tag\": \"tun-in\",");
-		sb.AppendLine($"      \"interface_name\": \"{tunInterfaceName}\",");
-		sb.AppendLine($"      \"inet4_address\": \"{tunIPv4}\",");
-		sb.AppendLine($"      \"mtu\": {mtu},");
-		sb.AppendLine("      \"auto_route\": true,");
-		sb.AppendLine("      \"strict_route\": true,");
-		sb.AppendLine("      \"stack\": \"system\",");
-		sb.AppendLine($"      \"sniff\": {(enableSniff ? "true" : "false")},");
-		sb.AppendLine("      \"sniff_override_destination\": false");
-		sb.AppendLine("    }");
-		sb.AppendLine("  ]");
-	}
-
-	private void BuildOutboundsSection(StringBuilder sb)
-	{
-		sb.AppendLine("  \"outbounds\": [");
-		
-		// SOCKS5 Proxy (Aether)
-		sb.AppendLine("    {");
-		sb.AppendLine("      \"type\": \"socks\",");
-		sb.AppendLine("      \"tag\": \"proxy\",");
-		sb.AppendLine($"      \"server\": \"{socksProxyAddress}\",");
-		sb.AppendLine($"      \"server_port\": {socksProxyPort}");
-		sb.AppendLine("    },");
-		
-		// Direct
-		sb.AppendLine("    {");
-		sb.AppendLine("      \"type\": \"direct\",");
-		sb.AppendLine("      \"tag\": \"direct\"");
-		sb.AppendLine("    },");
-		
-		// Block
-		sb.AppendLine("    {");
-		sb.AppendLine("      \"type\": \"block\",");
-		sb.AppendLine("      \"tag\": \"block\"");
-		sb.AppendLine("    },");
-		
-		// DNS outbound
-		sb.AppendLine("    {");
-		sb.AppendLine("      \"type\": \"dns\",");
-		sb.AppendLine("      \"tag\": \"dns-out\"");
-		sb.AppendLine("    }");
-		
-		sb.AppendLine("  ]");
-	}
-
-	private void BuildRouteSection(StringBuilder sb)
-	{
-		sb.AppendLine("  \"route\": {");
-		sb.AppendLine("    \"rules\": [");
-		
-		List<string> rules = new List<string>();
-		
-		// DNS protocol rule
-		rules.Add(@"      {
-        ""protocol"": ""dns"",
-        ""outbound"": ""dns-out""
-      }");
-		
-		// Block multicast/broadcast
-		rules.Add(@"      {
-        ""ip_cidr"": [""224.0.0.0/3"", ""255.255.255.255/32""],
-        ""outbound"": ""block""
-      }");
-		
-		// Domain-based routing: direct domains
-		if (directDomains.Count > 0)
-		{
-			string domains = string.Join(", ", directDomains.Select(d => $"\"{d}\""));
-			rules.Add($@"      {{
-        ""domain_suffix"": [{domains}],
-        ""outbound"": ""direct""
-      }}");
-		}
-		
-		// Domain-based routing: proxy domains
-		if (proxyDomains.Count > 0)
-		{
-			string domains = string.Join(", ", proxyDomains.Select(d => $"\"{d}\""));
-			rules.Add($@"      {{
-        ""domain_suffix"": [{domains}],
-        ""outbound"": ""proxy""
-      }}");
-		}
-		
-		// Process-based routing: direct apps
-		if (directProcessNames.Count > 0)
-		{
-			string processes = string.Join(", ", directProcessNames.Select(p => $"\"{p}\""));
-			rules.Add($@"      {{
-        ""process_name"": [{processes}],
-        ""outbound"": ""direct""
-      }}");
-		}
-		
-		// Process-based routing: proxy apps
-		if (proxyProcessNames.Count > 0)
-		{
-			string processes = string.Join(", ", proxyProcessNames.Select(p => $"\"{p}\""));
-			rules.Add($@"      {{
-        ""process_name"": [{processes}],
-        ""outbound"": ""proxy""
-      }}");
-		}
-		
-		// GeoIP Iran → direct
-		rules.Add(@"      {
-        ""geoip"": ""ir"",
-        ""outbound"": ""direct""
-      }");
-		
-		sb.AppendLine(string.Join(",\n", rules));
-		
-		sb.AppendLine("    ],");
-		sb.AppendLine("    \"final\": \"proxy\",");
-		sb.AppendLine("    \"auto_detect_interface\": true");
-		sb.AppendLine("  }");
-	}
+	private static string Q(string v) => "\"" + (v ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+	private static string Arr(IEnumerable<string> items) => "[" + string.Join(", ", items.Select(Q)) + "]";
 }

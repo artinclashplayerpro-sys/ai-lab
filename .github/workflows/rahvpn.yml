@@ -18,6 +18,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Copy-Item src/app/bin/Release/net48/VPN-Engine-v8.exe . -Force
           Copy-Item src/app/bin/Release/net48/VPN-Engine-v8.exe.config . -Force
+      - name: sing-box config check (app-generated)
+        shell: pwsh
+        run: |
+          dotnet run --project tools/cfgtest/cfgtest.csproj --configfile NuGet.Config > sb-default.json
+          dotnet run --project tools/cfgtest/cfgtest.csproj --configfile NuGet.Config -- full > sb-full.json
+          & engines/sing-box.exe check -c sb-default.json 2>&1 | Tee-Object singbox-check.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & engines/sing-box.exe check -c sb-full.json 2>&1 | Tee-Object -Append singbox-check.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "SINGBOX CONFIG OK" | Tee-Object -Append singbox-check.log
       - name: Engine help output
         shell: pwsh
         continue-on-error: true
@@ -74,3 +84,50 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: test-logs, path: '*.log' }
+
+  linux-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch engines (pinned)
+        run: |
+          mkdir -p linux/engines && cd linux/engines
+          curl -sL -o a.tgz https://github.com/CluvexStudio/Aether/releases/download/v2.4.0/aether-linux-x86_64-musl.tar.gz
+          echo "44763e765050806b91d10ee2e1a662eac61fd8251f133c3ac241ca3bd80fac4d  a.tgz" | sha256sum -c
+          tar -xzf a.tgz aether && rm a.tgz
+          curl -sL https://github.com/SagerNet/sing-box/releases/download/v1.14.7/sing-box-1.14.7-linux-amd64.tar.gz | tar -xz --strip-components=1
+          chmod +x aether sing-box ../rahvpn
+      - name: CLI tests (all modes, SOCKS)
+        continue-on-error: true
+        run: |
+          cd linux
+          ./rahvpn version | tee linux-test.log
+          for m in auto mim gool-classic masque wg; do
+            echo "===== connect --mode $m =====" | tee -a linux-test.log
+            ./rahvpn connect --mode $m 2>&1 | tee -a linux-test.log
+            ./rahvpn status 2>&1 | tee -a linux-test.log
+            ./rahvpn test 2>&1 | tee -a linux-test.log
+            ./rahvpn disconnect 2>&1 | tee -a linux-test.log
+          done
+      - name: TUN test (sudo, whole system)
+        continue-on-error: true
+        run: |
+          cd linux
+          echo "===== sudo connect --tun =====" | tee -a linux-test.log
+          sudo -E ./rahvpn connect --tun 2>&1 | tee -a linux-test.log
+          echo "--- plain curl (no proxy) through TUN:" | tee -a linux-test.log
+          curl -s -m 15 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|loc|warp)=' | tee -a linux-test.log
+          sudo -E ./rahvpn status 2>&1 | tee -a linux-test.log
+          sudo -E ./rahvpn disconnect 2>&1 | tee -a linux-test.log
+          echo "--- after disconnect:" | tee -a linux-test.log
+          curl -s -m 15 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(loc|warp)=' | tee -a linux-test.log
+      - name: Package
+        if: always()
+        run: |
+          mkdir -p pkg/RahVPN-linux-x64
+          cp linux/rahvpn pkg/RahVPN-linux-x64/ && cp -r linux/engines pkg/RahVPN-linux-x64/
+          cp linux/linux-test.log pkg/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: RahVPN-Linux-x64, path: pkg }
