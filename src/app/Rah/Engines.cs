@@ -138,7 +138,8 @@ internal sealed class Candidate : IDisposable
 		A(new[] { auto, fo }, "mim", "--mim --h2", 10814, 0);
 		A(new[] { auto, fo }, "gool-classic", "--gool-classic", 10815, 0);
 		A(new[] { auto, Mode.WireGuard }, "wg", "--wg", 10813, 0);
-		A(new[] { auto, Mode.Masque }, "masque", "--masque", 10812, 0);
+		A(new[] { auto, Mode.Masque }, "masque", "--masque --h2", 10812, 0);   // HTTP/2 روی TCP؛ QUIC در ایران معمولاً بسته است
+		A(new[] { auto, Mode.Masque }, "masque-h3", "--masque", 10818, m == Mode.Auto ? 5 : 0);
 		if (hasPs)
 		{
 			A(new[] { auto, Mode.Psiphon }, "psiphon-reverse", $"--masque --psiphon-reverse --h2 {pb}", 10816, m == Mode.Auto ? 8 : 0);

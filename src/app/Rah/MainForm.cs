@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -10,13 +11,16 @@ namespace Rah;
 
 internal sealed class MainForm : Form
 {
-	internal const string Version = "0.9.0";
+	internal const string Version = "0.9.1";
 	const string Telegram = "https://t.me/rahvpnconnect";
 	static readonly Color Bg = Color.FromArgb(15, 23, 42), Card = Color.FromArgb(30, 41, 59), Fg = Color.FromArgb(226, 232, 240),
 		Dim = Color.FromArgb(148, 163, 184), Green = Color.FromArgb(34, 197, 94), Red = Color.FromArgb(239, 68, 68), Amber = Color.FromArgb(245, 158, 11), Blue = Color.FromArgb(59, 130, 246);
 	static readonly string[] ModeNames = { "خودکار (اولویت با رفع فیلتر و تحریم)", "رفع فیلتر و تحریم کامل", "WireGuard (سریع)", "MASQUE (پایدار)", "Psiphon" };
 
 	readonly Label badge, method, info;
+	readonly LinkLabel banner;
+	readonly System.Windows.Forms.Timer remoteTimer = new() { Interval = 3600_000 }, beatTimer = new() { Interval = 600_000 };
+	Remote.Info remote; string bannerUrl; readonly System.Collections.Generic.HashSet<string> seen = new();
 	readonly RoundButton power;
 	readonly ComboBox mode;
 	readonly CheckBox irDirect;
@@ -39,6 +43,10 @@ internal sealed class MainForm : Form
 		Controls.Add(Lbl("v" + Version, 9f, FontStyle.Regular, Dim, 24, 58, 200, 20));
 		badge = Lbl("● قطع", 10f, FontStyle.Bold, Red, 250, 26, 146, 28); badge.TextAlign = ContentAlignment.MiddleLeft;
 		Controls.Add(badge);
+
+		banner = new LinkLabel { Visible = false, Bounds = new Rectangle(20, 82, 380, 20), TextAlign = ContentAlignment.MiddleCenter, LinkColor = Amber, ActiveLinkColor = Fg, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+		banner.LinkClicked += (s, e) => { if (bannerUrl != null) try { System.Diagnostics.Process.Start(bannerUrl); } catch { } };
+		Controls.Add(banner);
 
 		power = new RoundButton { Text = "اتصال", Bounds = new Rectangle(110, 100, 200, 200) };
 		power.Click += async (s, e) => await Toggle();
@@ -66,7 +74,50 @@ internal sealed class MainForm : Form
 
 		LoadSettings();
 		watch.Tick += (s, e) => { if (tunnel != null && !busy && !tunnel.Alive) { Log("اتصال افتاد؛ اتصال دوباره…"); _ = Reconnect(); } };
+		remoteTimer.Tick += async (s, e) => await CheckRemote();
+		beatTimer.Tick += async (s, e) => await Beat();
+		Shown += async (s, e) => { remoteTimer.Start(); beatTimer.Start(); await CheckRemote(); await Beat(); };
 		FormClosing += (s, e) => { SaveSettings(); cts?.Cancel(); tunnel?.Dispose(); };
+	}
+
+	Task Beat() => Remote.HeartbeatAsync(remote?.WorkerUrl, tunnel != null && tunnel.Alive, tunnel?.Active?.Name);
+
+	async Task CheckRemote()
+	{
+		var r = await Remote.CheckAsync(); remote = r;
+		if (r.Deprecated)
+		{
+			Disconnect(); power.Enabled = false;
+			ShowBanner("این نسخه منسوخ شده؛ برای دریافت نسخهٔ جدید بزنید", r.Download);
+			info.Text = r.DeprecatedMsg ?? "این نسخه دیگر پشتیبانی نمی‌شود.";
+			if (seen.Add("dep")) MessageBox.Show(this, (r.DeprecatedMsg ?? "این نسخه منسوخ شده است.") + "\n\n" + r.Download, "راه", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+			return;
+		}
+		if (Remote.IsNewer(r.Latest))
+		{
+			ShowBanner($"نسخهٔ جدید {r.Latest} آمد — دانلود", r.Download);
+			if (seen.Add("v" + r.Latest)) Log($"نسخهٔ جدید {r.Latest}: {r.Changelog?.Split('\n').FirstOrDefault()}");
+		}
+		else if (r.AnnMsg != null) ShowBanner(r.AnnTitle ?? r.AnnMsg, r.AnnUrl);
+		if (r.AnnId != null && !Seen("a:" + r.AnnId))
+			MessageBox.Show(this, r.AnnMsg ?? "", r.AnnTitle ?? "اعلان راه", MessageBoxButtons.OK, MessageBoxIcon.Information);
+		if (r.CmdId != null && !Seen("c:" + r.CmdId))
+		{
+			Log($"دستور از سرور: {r.CmdAction}");
+			if (r.CmdAction == "disconnect") Disconnect();
+			else if (r.CmdAction == "reconnect" && tunnel != null) await Reconnect();
+			else if (r.CmdAction == "message" && r.CmdMsg != null) MessageBox.Show(this, r.CmdMsg, "راه");
+		}
+	}
+
+	void ShowBanner(string text, string url) { banner.Text = text; bannerUrl = url; banner.Visible = true; }
+
+	/// <summary>هر اعلان/دستور فقط یک بار (بین اجراها هم) نمایش/اجرا می‌شود.</summary>
+	static bool Seen(string key)
+	{
+		string f = Path.Combine(Paths.Root, "seen.txt");
+		try { if (File.Exists(f) && File.ReadAllLines(f).Contains(key)) return true; Directory.CreateDirectory(Paths.Root); File.AppendAllLines(f, new[] { key }); } catch { }
+		return false;
 	}
 
 	static Label Lbl(string t, float size, FontStyle st, Color c, int x, int y, int w, int h) =>
@@ -107,7 +158,7 @@ internal sealed class MainForm : Form
 			method.Text = a.Title;
 			info.Text = $"روش {a.Name} • {a.Took.TotalSeconds:0} ثانیه • IP {t?.Ip} ({t?.Loc})";
 			Log($"متصل: {a.Title} از طریق {a.Name} — خروجی {t?.Loc}/{t?.Colo} warp={t?.Warp}");
-			watch.Start();
+			watch.Start(); _ = Beat();
 		}
 		catch (Exception ex)
 		{

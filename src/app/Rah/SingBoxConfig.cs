@@ -2,7 +2,8 @@ using System.Linq;
 
 namespace Rah;
 
-/// <summary>پیکربندی sing-box 1.12+ : TUN سراسری → SOCKS موتور برنده؛ .ir و شبکهٔ محلی مستقیم.</summary>
+/// <summary>IPv6 هم وارد TUN می‌شود و رد می‌شود تا IP ایرانی نشت نکند.
+/// پیکربندی sing-box 1.12+ : TUN سراسری → SOCKS موتور برنده؛ .ir و شبکهٔ محلی مستقیم.</summary>
 internal static class SingBoxConfig
 {
 	internal static string Build(int socksPort, bool irDirect)
@@ -25,7 +26,7 @@ internal static class SingBoxConfig
     "strategy": "ipv4_only"
   },
   "inbounds": [
-    { "type": "tun", "tag": "tun-in", "interface_name": "RahVPN", "address": ["172.19.0.1/30"], "mtu": 1400,
+    { "type": "tun", "tag": "tun-in", "interface_name": "RahVPN", "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"], "mtu": 1400,
       "auto_route": true, "strict_route": true, "stack": "system" }
   ],
   "outbounds": [
@@ -38,6 +39,7 @@ internal static class SingBoxConfig
       { "action": "sniff" },
       { "protocol": "dns", "action": "hijack-dns" },
       { "ip_cidr": ["224.0.0.0/3", "255.255.255.255/32"], "action": "reject" },
+      { "ip_version": 6, "action": "reject" },
       { "ip_is_private": true, "outbound": "direct" }{{irRoute}}
     ],
     "final": "proxy",

@@ -66,6 +66,8 @@ Log "CONNECTED=$connected after $([int]((Get-Date)-$t0).TotalSeconds)s"
 if ($connected) {
   $tr = curl.exe -s -m 15 https://www.cloudflare.com/cdn-cgi/trace | Select-String '^(ip|colo|loc|warp)='
   Log "system-wide trace (no proxy, through TUN): $($tr -join ' ')"
+  Log "leak check ipv4: $(curl.exe -4 -s -m 10 https://api.ipify.org)  ipv6: $(curl.exe -6 -s -m 10 https://api6.ipify.org)  any: $(curl.exe -s -m 10 https://api64.ipify.org)"
+  Log "dns leak check: $((Resolve-DnsName whoami.akamai.net -Type A -ErrorAction SilentlyContinue | Select-Object -First 1).IPAddress)"
   $null = Press $p.Id @('سنجش وضعیت')
   Start-Sleep 20; Shot '05-after-check'; Dump $p.Id
   $null = Press $p.Id @('قطع'); Start-Sleep 8; Shot '06-disconnected'
