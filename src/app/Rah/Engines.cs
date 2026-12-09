@@ -1,0 +1,270 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Rah;
+
+/// <summary>یک پروسهٔ موتور با لاگ فایل؛ با بسته شدن برنامه (حتی crash) به‌خاطر Job Object کشته می‌شود.</summary>
+internal sealed class Proc : IDisposable
+{
+	readonly Process p;
+	readonly StreamWriter log;
+	internal Proc(string exe, string args, string name)
+	{
+		Directory.CreateDirectory(Paths.Logs);
+		log = new StreamWriter(Path.Combine(Paths.Logs, name + ".log"), false, new UTF8Encoding(false)) { AutoFlush = true };
+		log.WriteLine($"{exe} {args}\n----");
+		p = new Process { StartInfo = new ProcessStartInfo(exe, args) {
+			UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+			WorkingDirectory = Path.GetDirectoryName(exe), StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 } };
+		p.OutputDataReceived += (s, e) => Write(e.Data);
+		p.ErrorDataReceived += (s, e) => Write(e.Data);
+		p.Start();
+		Job.Add(p);
+		p.BeginOutputReadLine(); p.BeginErrorReadLine();
+	}
+	void Write(string l) { if (l != null) lock (log) try { log.WriteLine(l); } catch { } }
+	internal bool Exited { get { try { return p.HasExited; } catch { return true; } } }
+	public void Dispose() { try { if (!p.HasExited) p.Kill(); p.WaitForExit(3000); } catch { } lock (log) try { log.Dispose(); } catch { } }
+}
+
+internal static class Paths
+{
+	internal static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RahVPN");
+	internal static readonly string Logs = Path.Combine(Root, "logs");
+	internal static readonly string Engines = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "engines");
+	internal static string Engine(string n) => Path.Combine(Engines, n);
+}
+
+/// <summary>نتیجهٔ تست واقعی اینترنت (cdn-cgi/trace کلادفلر).</summary>
+internal sealed class Trace
+{
+	internal string Ip, Loc, Colo, Warp;
+	internal static Trace Parse(string body)
+	{
+		if (body == null || body.IndexOf("ip=", StringComparison.Ordinal) < 0) return null;
+		var d = body.Split('\n').Select(l => l.Trim().Split(new[] { '=' }, 2)).Where(a => a.Length == 2).GroupBy(a => a[0]).ToDictionary(g => g.Key, g => g.First()[1]);
+		string G(string k) => d.TryGetValue(k, out var v) ? v : "";
+		return new Trace { Ip = G("ip"), Loc = G("loc"), Colo = G("colo"), Warp = G("warp") };
+	}
+	internal bool IsWarp => Warp == "on" || Warp == "plus";
+
+	/// <summary>درخواست HTTP واقعی از داخل SOCKS5 (همان مسیری که sing-box استفاده خواهد کرد).</summary>
+	internal static async Task<Trace> ViaSocksAsync(int port, int timeoutMs, CancellationToken ct)
+	{
+		using var c = new TcpClient();
+		using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+		cts.CancelAfter(timeoutMs);
+		using var reg = cts.Token.Register(() => { try { c.Close(); } catch { } });
+		try
+		{
+			await c.ConnectAsync("127.0.0.1", port);
+			var s = c.GetStream();
+			byte[] b = new byte[512];
+			await s.WriteAsync(new byte[] { 5, 1, 0 }, 0, 3);
+			if (await ReadN(s, b, 2) < 2 || b[1] != 0) return null;
+			byte[] host = Encoding.ASCII.GetBytes("www.cloudflare.com");
+			var req = new List<byte> { 5, 1, 0, 3, (byte)host.Length }; req.AddRange(host); req.AddRange(new byte[] { 0, 80 });
+			await s.WriteAsync(req.ToArray(), 0, req.Count);
+			if (await ReadN(s, b, 4) < 4 || b[1] != 0) return null;
+			int rest = b[3] == 1 ? 6 : b[3] == 4 ? 18 : -1;
+			if (rest < 0) { if (await ReadN(s, b, 1) < 1) return null; rest = b[0] + 2; }
+			if (await ReadN(s, b, rest) < rest) return null;
+			byte[] get = Encoding.ASCII.GetBytes("GET /cdn-cgi/trace HTTP/1.1\r\nHost: www.cloudflare.com\r\nConnection: close\r\n\r\n");
+			await s.WriteAsync(get, 0, get.Length);
+			var sb = new StringBuilder(); int n;
+			while (sb.Length < 8192 && (n = await s.ReadAsync(b, 0, b.Length)) > 0) sb.Append(Encoding.ASCII.GetString(b, 0, n));
+			return Parse(sb.ToString());
+		}
+		catch { return null; }
+	}
+	static async Task<int> ReadN(NetworkStream s, byte[] b, int n)
+	{
+		int got = 0, r;
+		while (got < n && (r = await s.ReadAsync(b, got, n - got)) > 0) got += r;
+		return got;
+	}
+
+	/// <summary>تست سراسری بدون پروکسی (از داخل TUN).</summary>
+	internal static async Task<Trace> DirectAsync(int timeoutMs)
+	{
+		try
+		{
+			using var h = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMilliseconds(timeoutMs) };
+			return Parse(await h.GetStringAsync("http://www.cloudflare.com/cdn-cgi/trace"));
+		}
+		catch { return null; }
+	}
+}
+
+/// <summary>یک روش اتصال Aether روی پورت مخصوص خودش.</summary>
+internal sealed class Candidate : IDisposable
+{
+	internal readonly string Name; internal readonly int Port; internal readonly bool Foreign, Psiphon;
+	readonly string args; readonly int delay;
+	Proc proc;
+	internal Trace Trace;
+	internal TimeSpan Took;
+
+	Candidate(string name, string args, int port, int delay)
+	{
+		Name = name; Port = port; this.delay = delay;
+		Foreign = name is "gool" or "mim" or "gool-classic";
+		Psiphon = name.StartsWith("psiphon");
+		string id = Path.Combine(Paths.Root, "id", name);
+		Directory.CreateDirectory(id);
+		this.args = $"{args} --bind 127.0.0.1:{port} --scan turbo -4 --quick-reconnect --fragment --config \"{id}\\aether.toml\" --masque-config \"{id}\\aether-masque.toml\"";
+	}
+
+	internal string Title => Foreign ? "رفع فیلتر و تحریم کامل" : Psiphon ? "Psiphon" : Name == "wg" ? "WireGuard" : "MASQUE";
+
+	/// <summary>کاندیداهای یک حالت انتخابی.</summary>
+	internal static List<Candidate> For(Mode m)
+	{
+		string ps = Paths.Engine("psiphon-tunnel-core.exe"), pb = $"--psiphon-bin \"{ps}\"";
+		bool hasPs = File.Exists(ps);
+		var l = new List<Candidate>();
+		void A(Mode[] ms, string n, string a, int port, int d) { if (ms.Contains(m)) l.Add(new Candidate(n, a, port, d)); }
+		var auto = Mode.Auto; var fo = Mode.Foreign;
+		A(new[] { auto, fo }, "gool", "--gool", 10811, 0);
+		A(new[] { auto, fo }, "mim", "--mim --h2", 10814, 0);
+		A(new[] { auto, fo }, "gool-classic", "--gool-classic", 10815, 0);
+		A(new[] { auto, Mode.WireGuard }, "wg", "--wg", 10813, 0);
+		A(new[] { auto, Mode.Masque }, "masque", "--masque", 10812, 0);
+		if (hasPs)
+		{
+			A(new[] { auto, Mode.Psiphon }, "psiphon-reverse", $"--masque --psiphon-reverse --h2 {pb}", 10816, m == Mode.Auto ? 8 : 0);
+			A(new[] { auto, Mode.Psiphon }, "psiphon", $"--masque --psiphon-only {pb}", 10817, m == Mode.Auto ? 20 : 0);
+		}
+		return l;
+	}
+
+	/// <summary>اجرا و صبر تا وقتی اینترنت واقعاً از داخل این روش کار کند.</summary>
+	internal async Task<bool> RunAsync(CancellationToken ct)
+	{
+		var sw = Stopwatch.StartNew();
+		try
+		{
+			if (delay > 0) await Task.Delay(delay * 1000, ct);
+			proc = new Proc(Paths.Engine("aether.exe"), args, "aether-" + Name);
+			while (sw.Elapsed.TotalSeconds < 180)
+			{
+				await Task.Delay(1500, ct);
+				if (proc.Exited) return false;
+				var t = await Trace.ViaSocksAsync(Port, 7000, ct);
+				if (t != null && (t.IsWarp || Psiphon)) { Trace = t; Took = sw.Elapsed; return true; }
+			}
+		}
+		catch (OperationCanceledException) { }
+		return false;
+	}
+
+	public void Dispose() => proc?.Dispose();
+}
+
+internal enum Mode { Auto, Foreign, WireGuard, Masque, Psiphon }
+
+/// <summary>مسابقهٔ روش‌ها + sing-box TUN.</summary>
+internal sealed class Tunnel : IDisposable
+{
+	Candidate active; Proc singBox;
+	internal Candidate Active => active;
+	internal bool Alive => active != null && singBox != null && !singBox.Exited;
+
+	/// <summary>
+	/// همهٔ روش‌ها هم‌زمان؛ «رفع فیلتر و تحریم کامل» برتری دارد: اگر روش دیگری زودتر وصل شد،
+	/// تا مدتی متناسب با زمان آن (۱۰ تا ۳۰ ثانیه) منتظر روش‌های رفع تحریم می‌مانیم؛ اگر خیلی کندتر بودند، همان روش سریع برنده است.
+	/// </summary>
+	internal async Task<Candidate> RaceAsync(Mode mode, IProgress<string> log, CancellationToken ct)
+	{
+		var all = Candidate.For(mode);
+		log.Report($"اجرای هم‌زمان {all.Count} روش: {string.Join("، ", all.Select(c => c.Name))}");
+		using var race = CancellationTokenSource.CreateLinkedTokenSource(ct);
+		var tasks = all.ToDictionary(c => c.RunAsync(race.Token), c => c);
+		var pending = tasks.Keys.ToList();
+		Candidate winner = null, fallback = null;
+		DateTime graceEnd = DateTime.MaxValue;
+		while (pending.Count > 0 && winner == null)
+		{
+			var wait = graceEnd == DateTime.MaxValue ? Task.Delay(-1, race.Token) : Task.Delay(Math.Max(0, (int)(graceEnd - DateTime.UtcNow).TotalMilliseconds), race.Token);
+			var done = await Task.WhenAny(pending.Cast<Task>().Append(wait));
+			if (done == wait) break;
+			var dt = (Task<bool>)done;
+			pending.Remove(dt);
+			var c = tasks[dt];
+			if (!await dt) { log.Report($"✗ {c.Name} وصل نشد"); continue; }
+			log.Report($"✓ {c.Name} در {c.Took.TotalSeconds:0} ثانیه وصل شد ({c.Trace.Loc}، {c.Trace.Colo})");
+			bool foreignLeft = pending.Any(t => tasks[t].Foreign);
+			if (c.Foreign || !foreignLeft || mode != Mode.Auto) winner = c;
+			else if (fallback == null)
+			{
+				fallback = c;
+				int grace = (int)Math.Min(30, Math.Max(10, c.Took.TotalSeconds * 1.5));
+				graceEnd = DateTime.UtcNow.AddSeconds(grace);
+				log.Report($"… {grace} ثانیه فرصت به «رفع فیلتر و تحریم کامل» داده شد");
+			}
+		}
+		winner ??= fallback;
+		race.Cancel();
+		foreach (var c in all) if (c != winner) c.Dispose();
+		ct.ThrowIfCancellationRequested();
+		return winner;
+	}
+
+	internal async Task<Trace> ConnectAsync(Mode mode, bool irDirect, IProgress<string> log, CancellationToken ct)
+	{
+		active = await RaceAsync(mode, log, ct) ?? throw new Exception("هیچ روشی وصل نشد. لاگ‌ها: " + Paths.Logs);
+		log.Report($"برنده: {active.Name} ({active.Title}) — راه‌اندازی تونل سراسری…");
+		string cfg = Path.Combine(Paths.Root, "sing-box.json");
+		File.WriteAllText(cfg, SingBoxConfig.Build(active.Port, irDirect), new UTF8Encoding(false));
+		singBox = new Proc(Paths.Engine("sing-box.exe"), $"run -c \"{cfg}\"", "sing-box");
+		for (int i = 0; i < 40 && !TunUp(); i++)
+		{
+			if (singBox.Exited) throw new Exception("sing-box بسته شد؛ لاگ: " + Path.Combine(Paths.Logs, "sing-box.log"));
+			await Task.Delay(500, ct);
+		}
+		if (!TunUp()) throw new Exception("کارت شبکهٔ مجازی RahVPN ساخته نشد.");
+		for (int i = 0; i < 3; i++)
+		{
+			var t = await Trace.DirectAsync(10000);
+			if (t != null) return t;
+			await Task.Delay(1500, ct);
+		}
+		return active.Trace;
+	}
+
+	static bool TunUp() => NetworkInterface.GetAllNetworkInterfaces().Any(n => n.Name.IndexOf("RahVPN", StringComparison.OrdinalIgnoreCase) >= 0 && n.OperationalStatus == OperationalStatus.Up);
+
+	public void Dispose()
+	{
+		singBox?.Dispose(); singBox = null;
+		active?.Dispose(); active = null;
+	}
+}
+
+/// <summary>Job Object با KILL_ON_JOB_CLOSE: موتورها با بسته شدن برنامه حتماً بسته می‌شوند.</summary>
+internal static class Job
+{
+	[DllImport("kernel32")] static extern IntPtr CreateJobObject(IntPtr a, string n);
+	[DllImport("kernel32")] static extern bool SetInformationJobObject(IntPtr j, int c, ref Info i, int l);
+	[DllImport("kernel32")] static extern bool AssignProcessToJobObject(IntPtr j, IntPtr p);
+	[StructLayout(LayoutKind.Sequential)] struct Basic { public long a, b; public uint Flags; public UIntPtr c, d; public uint e; public UIntPtr f; public uint g, h; }
+	[StructLayout(LayoutKind.Sequential)] struct Info { public Basic B; public ulong i1, i2, i3, i4, i5, i6; public UIntPtr m1, m2, m3, m4; }
+	static readonly IntPtr h = Create();
+	static IntPtr Create()
+	{
+		IntPtr j = CreateJobObject(IntPtr.Zero, null);
+		var i = new Info(); i.B.Flags = 0x2000;
+		SetInformationJobObject(j, 9, ref i, Marshal.SizeOf(typeof(Info)));
+		return j;
+	}
+	internal static void Add(Process p) { try { AssignProcessToJobObject(h, p.Handle); } catch { } }
+}
