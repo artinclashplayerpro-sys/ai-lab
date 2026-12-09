@@ -259,7 +259,7 @@ internal sealed class Tunnel : IDisposable
 		if (!TunUp()) throw new Exception("کارت شبکهٔ مجازی RahVPN ساخته نشد.");
 		// تا وقتی ترافیک سیستم واقعاً از تونل نرود «متصل» اعلام نمی‌شود (جلوگیری از نشتی)
 		var sw = Stopwatch.StartNew(); Trace last = null;
-		while (sw.Elapsed.TotalSeconds < 25)
+		while (sw.Elapsed.TotalSeconds < (active.Psiphon ? 60 : 25)) // Psiphon بعد از عوض شدن مسیرها دوباره وصل می‌شود
 		{
 			last = await Trace.DirectAsync(8000);
 			if (last != null && (last.Ip == active.Trace.Ip || (!active.Psiphon && last.IsWarp))

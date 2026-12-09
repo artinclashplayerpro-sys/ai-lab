@@ -21,7 +21,7 @@ internal static class SingBoxConfig
       { "type": "udp", "tag": "dns-direct", "server": "178.22.122.100" },
       { "type": "local", "tag": "dns-local" }
     ],
-    "rules": [{{irDns}}],
+    "rules": [{ "process_name": {{procs}}, "server": "dns-local" }{{(irDns.Length > 0 ? ", " + irDns : "")}}],
     "final": "dns-remote",
     "strategy": "ipv4_only"
   },
