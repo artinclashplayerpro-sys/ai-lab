@@ -12,14 +12,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
-      - name: Fetch Aether v2.4.0 Android binaries (pinned sha256) -> jniLibs/<abi>/libaether.so
+      - name: Fetch Aether v2.4.0 Android binaries (pinned sha256) -> jniLibs/<abi>/libaether.so + libpsiphon.so (bundled pt/psiphon-tunnel-core)
         run: |
           set -e
           fetch() { # $1=asset arch $2=abi $3=sha256
             curl -fsSL -o /tmp/a.tgz "https://github.com/CluvexStudio/Aether/releases/download/v2.4.0/aether-android-$1.tar.gz"
             echo "$3  /tmp/a.tgz" | sha256sum -c
-            rm -rf /tmp/ax && mkdir -p /tmp/ax && tar xzf /tmp/a.tgz -C /tmp/ax aether
-            mkdir -p android/app/src/main/jniLibs/$2 && cp /tmp/ax/aether android/app/src/main/jniLibs/$2/libaether.so
+            rm -rf /tmp/ax && mkdir -p /tmp/ax && tar xzf /tmp/a.tgz -C /tmp/ax aether pt/psiphon-tunnel-core
+            mkdir -p android/app/src/main/jniLibs/$2
+            cp /tmp/ax/aether android/app/src/main/jniLibs/$2/libaether.so
+            cp /tmp/ax/pt/psiphon-tunnel-core android/app/src/main/jniLibs/$2/libpsiphon.so
           }
           fetch arm64  arm64-v8a   02f1a1d673cf2f3e5592c90ce7ef4d6f03e218d41a333bdd175e0da92ce2073c
           fetch armv7  armeabi-v7a 13a170d175eab5a64d69c6fa3c174430754f01171d616a00eba0b3598315da1d
@@ -51,14 +53,15 @@ jobs:
       - name: Verify APK
         run: |
           set -e
-          APK=android/app/build/outputs/apk/release/app-release.apk
+          APK=android/app/build/outputs/apk/release/app-universal-release.apk
           BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
           $BT/apksigner verify --print-certs $APK | tee apk-verify.log
           unzip -l $APK | grep -E "lib/|classes" | tee -a apk-verify.log
-          ls -la $APK | tee -a apk-verify.log
+          ls -la android/app/build/outputs/apk/release/ | tee -a apk-verify.log
           mkdir -p out && cp $APK out/RahVPN-0.9.2-universal.apk
+          for abi in arm64-v8a armeabi-v7a x86_64; do cp android/app/build/outputs/apk/release/app-$abi-release.apk out/RahVPN-0.9.2-$abi.apk; done
       - uses: actions/upload-artifact@v4
-        with: { name: RahVPN-Android-apk, path: out/RahVPN-0.9.2-universal.apk }
+        with: { name: RahVPN-Android-apk, path: out/*.apk }
       - uses: actions/upload-artifact@v4
         with: { name: android-keystore, path: android/keystore/rahvpn-test.jks }
       - uses: actions/upload-artifact@v4
@@ -68,7 +71,7 @@ jobs:
   emulator-test:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

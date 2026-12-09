@@ -32,7 +32,7 @@ class MainActivity : Activity() {
     companion object {
         val BG = Color.rgb(15, 23, 42); val CARD = Color.rgb(30, 41, 59); val FG = Color.rgb(226, 232, 240); val DIM = Color.rgb(148, 163, 184)
         val GREEN = Color.rgb(34, 197, 94); val RED = Color.rgb(239, 68, 68); val AMBER = Color.rgb(245, 158, 11); val BLUE = Color.rgb(59, 130, 246)
-        val MODES = arrayOf("خودکار (اولویت با رفع فیلتر و تحریم)", "رفع فیلتر و تحریم کامل", "WireGuard (سریع)", "MASQUE (پایدار)")
+        val MODES = arrayOf("خودکار (اولویت با رفع فیلتر و تحریم)", "رفع فیلتر و تحریم کامل", "WireGuard (سریع)", "MASQUE (پایدار)", "Psiphon")
     }
 
     private lateinit var badge: TextView; private lateinit var banner: TextView; private lateinit var power: PowerButton
@@ -106,10 +106,11 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleIntent(intent) }
 
-    /** برای تست خودکار: am start ... --ez autoconnect true [--ei mode N] */
+    /** برای تست خودکار: am start ... --ez autoconnect true [--ei mode N] | --ez disconnect true */
     private fun handleIntent(i: Intent?) {
         if (i == null) return
         if (i.hasExtra("mode")) mode.setSelection(i.getIntExtra("mode", 0).coerceIn(0, MODES.size - 1))
+        if (i.getBooleanExtra("disconnect", false)) { i.removeExtra("disconnect"); RahVpnService.stop(this) }
         if (i.getBooleanExtra("autoconnect", false) && State.status == State.S.Off) { i.removeExtra("autoconnect"); connect() }
     }
 

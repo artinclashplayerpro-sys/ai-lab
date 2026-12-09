@@ -53,11 +53,12 @@ class Trace(val ip: String, val loc: String, val colo: String, val warp: String)
     }
 }
 
-enum class Mode { Auto, Foreign, WireGuard, Masque }
+enum class Mode { Auto, Foreign, WireGuard, Masque, Psiphon }
 
 /** یک روش اتصال Aether روی پورت مخصوص خودش (پروسهٔ libaether.so). */
 class Candidate(ctx: Context, val name: String, args: String, val port: Int, private val delay: Int) {
-    val foreign = name == "gool" || name == "mim" || name == "gool-classic"
+    val psiphon = name.contains("psiphon")
+    val foreign = psiphon || name == "gool" || name == "mim" || name == "gool-classic"
     val title get() = if (foreign) "رفع فیلتر و تحریم کامل" else if (name == "wg") "WireGuard" else "MASQUE"
     private val exe = File(ctx.applicationInfo.nativeLibraryDir, "libaether.so").path
     private val workDir = ctx.filesDir
@@ -69,7 +70,11 @@ class Candidate(ctx: Context, val name: String, args: String, val port: Int, pri
 
     init {
         val id = File(ctx.filesDir, "id/$name").apply { mkdirs() }.path
-        argv = listOf(exe) + args.split(" ") + listOf("--bind", "127.0.0.1:$port", "--scan", "turbo", "-4", "--quick-reconnect", "--fragment",
+        // با --psiphon پروکسی خروجی خارجی روی --psiphon-bind است (= port)؛ تونل خود aether روی port+10
+        val chained = "--psiphon" in args.split(" ")
+        val ps = if (!psiphon) emptyList() else listOf("--psiphon-bin", File(ctx.applicationInfo.nativeLibraryDir, "libpsiphon.so").path,
+            "--psiphon-dir", "$id/psiphon") + (if (chained) listOf("--psiphon-bind", "127.0.0.1:$port") else emptyList())
+        argv = listOf(exe) + args.split(" ") + ps + listOf("--bind", "127.0.0.1:${if (chained) port + 10 else port}", "--scan", "turbo", "-4", "--quick-reconnect", "--fragment",
             "--config", "$id/aether.toml", "--masque-config", "$id/aether-masque.toml")
     }
 
@@ -94,7 +99,7 @@ class Candidate(ctx: Context, val name: String, args: String, val port: Int, pri
                 sleepUnlessCancelled(1500)
                 if (cancelled || exited) return false
                 val t = Trace.viaSocks(port, 7000)
-                if (t == null || !t.isWarp) continue
+                if (t == null || !(t.isWarp || psiphon)) continue   // Psiphon با warp=off هم قبول است
                 // نشتی: خروجی‌ای که هنوز کشور ایران نشان بدهد برای «تحریم کامل» قبول نیست
                 if (foreign && t.loc.equals("IR", ignoreCase = true)) {
                     if (++irHits >= 3) return false
@@ -112,10 +117,22 @@ class Candidate(ctx: Context, val name: String, args: String, val port: Int, pri
         while (!cancelled && System.currentTimeMillis() < end) Thread.sleep(100)
     }
 
-    fun dispose() { cancelled = true; try { proc?.destroy() } catch (_: Exception) { } }
+    /** موتور و زیرپروسه‌هایش (psiphon-tunnel-core) را می‌بندد. */
+    fun dispose() {
+        cancelled = true
+        val p = proc ?: return
+        val pid = try { p.javaClass.getDeclaredField("pid").apply { isAccessible = true }.getInt(p) } catch (_: Throwable) { -1 }
+        if (pid > 0) childrenOf(pid).forEach { try { android.os.Process.killProcess(it) } catch (_: Exception) { } }
+        try { p.destroy() } catch (_: Exception) { }
+    }
+
+    private fun childrenOf(ppid: Int): List<Int> = File("/proc").listFiles()?.mapNotNull { f ->
+        val pid = f.name.toIntOrNull() ?: return@mapNotNull null
+        try { val st = File(f, "stat").readText(); if (st.substring(st.lastIndexOf(')') + 2).split(" ")[1].toInt() == ppid) pid else null } catch (_: Exception) { null }
+    } ?: emptyList()
 
     companion object {
-        /** کاندیداهای یک حالت انتخابی (Psiphon فعلاً در اندروید نیست). */
+        /** کاندیداهای یک حالت انتخابی (هم‌منطق با Engines.cs 0.9.3). */
         fun forMode(ctx: Context, m: Mode): List<Candidate> {
             val l = ArrayList<Candidate>()
             fun a(ms: Array<Mode>, n: String, args: String, port: Int, d: Int) { if (m in ms) l.add(Candidate(ctx, n, args, port, d)) }
@@ -126,15 +143,20 @@ class Candidate(ctx: Context, val name: String, args: String, val port: Int, pri
             a(arrayOf(auto, Mode.WireGuard), "wg", "--wg", 10813, 0)
             a(arrayOf(auto, Mode.Masque), "masque", "--masque --h2", 10812, 0) // HTTP/2 روی TCP؛ QUIC در ایران معمولاً بسته است
             a(arrayOf(auto, Mode.Masque), "masque-h3", "--masque", 10818, if (m == Mode.Auto) 5 else 0)
+            // خروجی واقعاً خارجی (نه IP ایرانیِ WARP): aether → warp → psiphon → اینترنت
+            a(arrayOf(auto, fo, Mode.Psiphon), "warp-psiphon", "--masque --h2 --psiphon", 10816, 0)
+            a(arrayOf(auto, fo, Mode.Psiphon), "psiphon", "--psiphon-only", 10817, 0)
             return l
         }
 
         /** پروسه‌های aether جامانده از اجرای قبلی (مثلاً بعد از crash) را می‌کشد. */
         fun killStale(ctx: Context) {
-            val exe = File(ctx.applicationInfo.nativeLibraryDir, "libaether.so").path
+            val dir = ctx.applicationInfo.nativeLibraryDir
+            val me = android.os.Process.myPid()
             File("/proc").listFiles()?.forEach { f ->
                 val pid = f.name.toIntOrNull() ?: return@forEach
-                try { if (File(f, "cmdline").readText().startsWith(exe)) android.os.Process.killProcess(pid) } catch (_: Exception) { }
+                if (pid == me) return@forEach
+                try { if (File(f, "cmdline").readText().startsWith(dir)) android.os.Process.killProcess(pid) } catch (_: Exception) { }
             }
         }
 

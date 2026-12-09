@@ -2,10 +2,12 @@
 # Emulator smoke test: install, grant VPN consent via appops, auto-connect, verify trace through the tunnel, screenshot.
 set -x
 APK="$1"; PKG=com.rahvpn.app; OUT=smoke; mkdir -p $OUT
-TRACE_CMD='printf "GET /cdn-cgi/trace HTTP/1.1\r\nHost: www.cloudflare.com\r\nConnection: close\r\n\r\n" | timeout 20 nc -w 15 www.cloudflare.com 80'
+# shell (uid 2000) traffic goes through the VPN, unlike the app itself (excluded so aether doesn't loop)
+TRACE_CMD='if command -v curl >/dev/null; then curl -s -m 20 http://www.cloudflare.com/cdn-cgi/trace; else (printf "GET /cdn-cgi/trace HTTP/1.1\r\nHost: www.cloudflare.com\r\nConnection: close\r\n\r\n"; sleep 12) | nc www.cloudflare.com 80; fi; echo "rc=$?"'
 adb install -r "$APK" 2>&1 | tee $OUT/install.txt
 adb shell appops set $PKG ACTIVATE_VPN allow
 adb shell appops get $PKG ACTIVATE_VPN | tee $OUT/appops.txt
+adb shell "ls /system/bin | grep -E '^(nc|curl|toybox|netcat)\$'; toybox nc --help 2>&1 | head -5" > $OUT/tools.txt 2>&1
 adb shell "$TRACE_CMD" > $OUT/trace-before.txt 2>&1
 adb logcat -c
 adb shell am start -n $PKG/.MainActivity --ez autoconnect true --ei mode 0
@@ -26,5 +28,24 @@ echo "connected_in_app=$ok" | tee $OUT/result.txt
 grep -E "^(ip|loc|colo|warp)=" $OUT/trace-before.txt | sed 's/^/before: /' | tee -a $OUT/result.txt
 grep -E "^(ip|loc|colo|warp)=" $OUT/trace-after.txt | sed 's/^/after: /' | tee -a $OUT/result.txt
 if grep -q "warp=on\|warp=plus" $OUT/trace-after.txt; then echo "TUNNEL_VERIFIED (shell traffic through VPN shows warp=on)" | tee -a $OUT/result.txt; else echo "TUNNEL_NOT_VERIFIED" | tee -a $OUT/result.txt; fi
+
+# --- pass 2 (informational): Psiphon mode (warp-psiphon / psiphon-only) ---
+adb shell am start -n $PKG/.MainActivity --ez disconnect true
+sleep 6
+adb logcat -c
+adb shell am start -n $PKG/.MainActivity --ez autoconnect true --ei mode 4
+pok=0
+for i in $(seq 1 75); do
+  sleep 2
+  if adb logcat -d -s RahVPN:I | grep -q RAH_CONNECTED; then pok=1; break; fi
+done
+sleep 4
+adb exec-out screencap -p > $OUT/screen-psiphon.png
+for t in 1 2 3; do adb shell "$TRACE_CMD" > $OUT/trace-psiphon.txt 2>&1; grep -q "loc=" $OUT/trace-psiphon.txt && break; sleep 3; done
+adb logcat -d > $OUT/logcat-psiphon.txt
+echo "psiphon_connected_in_app=$pok" | tee -a $OUT/result.txt
+grep -E "^(ip|loc|colo|warp)=" $OUT/trace-psiphon.txt | sed 's/^/psiphon-after: /' | tee -a $OUT/result.txt
+adb shell am start -n $PKG/.MainActivity --ez disconnect true
+
 [ "$ok" = 1 ] || exit 1
 grep -q "TUNNEL_VERIFIED" $OUT/result.txt || exit 1

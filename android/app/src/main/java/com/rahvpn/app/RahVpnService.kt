@@ -7,11 +7,15 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import hev.htproxy.TProxyService
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.concurrent.thread
 
 /**
@@ -65,7 +69,11 @@ class RahVpnService : VpnService() {
                 hevRunning = true
             } catch (e: Exception) { fail(my, "تونل ساخته نشد: ${e.message}"); return }
         }
-        val t = w.trace
+        // تا وقتی ترافیک واقعاً از تونل نرود «متصل» اعلام نمی‌شود (جلوگیری از نشتی)
+        State.log("بررسی عبور ترافیک از تونل…")
+        val t = verifyTunnel(w, my)
+        if (my != gen) return
+        if (t == null) { fail(my, "ترافیک از تونل عبور نکرد"); return }
         State.socksPort = w.port
         State.set(State.S.On, "روش ${w.name} • ${w.tookMs / 1000} ثانیه • IP ${t?.ip} (${t?.loc})", w.title, w.name)
         State.log("متصل: ${w.title} از طریق ${w.name} — خروجی ${t?.loc}/${t?.colo} warp=${t?.warp}")
@@ -77,6 +85,40 @@ class RahVpnService : VpnService() {
             Thread.sleep(3000)
             if (my == gen && w.exited) { State.log("اتصال افتاد؛ اتصال دوباره…"); reconnect(this, mode); return }
         }
+    }
+
+    /**
+     * trace مستقیم از داخل شبکهٔ VPN؛ باید IP آن با IP برندهٔ مسابقه یکی باشد (یا برای روش غیر Psiphon، warp=on).
+     * برنامه خودش از VPN مستثناست (تا aether حلقه نزند)، پس اگر اندروید اجازهٔ bind به شبکهٔ VPN ندهد (EPERM)،
+     * بالا بودن شبکهٔ VPN + hev و یک trace تازه از همان SOCKSی که hev به آن وصل است ملاک است.
+     */
+    private fun verifyTunnel(w: Candidate, my: Int): Trace? {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val end = System.currentTimeMillis() + 25_000
+        var last: Trace? = null
+        while (System.currentTimeMillis() < end && my == gen) {
+            @Suppress("DEPRECATION")
+            val vpn = cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+            var how = ""; var t: Trace? = null
+            if (vpn != null) {
+                t = try {
+                    val c = vpn.openConnection(URL("http://www.cloudflare.com/cdn-cgi/trace")) as HttpURLConnection
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    try { Trace.parse(c.inputStream.bufferedReader().readText()) } finally { c.disconnect() }
+                } catch (e: Exception) { android.util.Log.i("RahVPN", "vpn-network trace: $e"); null }
+                if (t != null) how = "direct trace via VPN network"
+                else if (hevRunning && !w.exited) { t = Trace.viaSocks(w.port, 8000); if (t != null) how = "VPN up + hev running + SOCKS trace (app excluded from VPN)" }
+            }
+            last = t
+            if (t != null && (t.ip == w.trace?.ip || (!w.psiphon && t.isWarp)) && !(w.foreign && t.loc.equals("IR", true))) {
+                android.util.Log.i("RahVPN", "RAH_VERIFY how=$how ip=${t.ip} winnerIp=${w.trace?.ip} loc=${t.loc} warp=${t.warp}")
+                State.log("تونل تأیید شد ($how)")
+                return t
+            }
+            Thread.sleep(1500)
+        }
+        State.log("خروجی آخر: ${last?.ip} ${last?.loc}/${last?.colo} warp=${last?.warp}، IP برنده ${w.trace?.ip}")
+        return null
     }
 
     private fun fail(my: Int, msg: String) {
