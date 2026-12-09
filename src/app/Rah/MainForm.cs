@@ -80,7 +80,7 @@ internal sealed class MainForm : Form
 		FormClosing += (s, e) => { SaveSettings(); cts?.Cancel(); tunnel?.Dispose(); };
 	}
 
-	Task Beat() => Remote.HeartbeatAsync(remote?.WorkerUrl, tunnel != null && tunnel.Alive, tunnel?.Active?.Name);
+	Task Beat() => Remote.HeartbeatAsync(remote?.WorkerUrl ?? Remote.DefaultWorker, tunnel != null && tunnel.Alive, tunnel?.Active?.Name);
 
 	async Task CheckRemote()
 	{

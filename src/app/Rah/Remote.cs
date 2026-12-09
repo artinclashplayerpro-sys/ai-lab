@@ -22,6 +22,7 @@ namespace Rah;
 internal static class Remote
 {
 	internal const string Owner = "godplayerat-debug", Repo = "my-configs";
+	internal const string DefaultWorker = "https://rahvpn-stats.godplayerat.workers.dev"; // اگر configs.json ورکر نداد
 	static readonly string[] ManifestUrls =
 	{
 		$"https://raw.githubusercontent.com/{Owner}/{Repo}/main/configs.json",
@@ -78,6 +79,7 @@ internal static class Remote
 		}
 		catch { }
 		i.Download ??= ReleasesPage;
+		if (string.IsNullOrEmpty(i.WorkerUrl) && DefaultWorker.StartsWith("https://")) i.WorkerUrl = DefaultWorker;
 		return i;
 	}
 
