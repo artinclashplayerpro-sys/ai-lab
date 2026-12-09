@@ -167,10 +167,11 @@ internal sealed class Candidate : IDisposable
 		// NAT64 عمومی (nat64.net): از IPv6 به اندپوینت IPv4 کلادفلر؛ کلادفلر IP سرور NAT64 (اروپا) را می‌بیند، پس خروجی ایران نیست.
 		// فقط اگر اینترنت شما IPv6 داشته باشد. ترافیک داخل WARP رمز شده است و NAT64 فقط بستهٔ رمزشده می‌بیند.
 		int np = 10830;
+		var n64 = m == Mode.Auto && !Tunnel.HasIPv6() ? new[] { fo } : new[] { auto, fo }; // در خودکار فقط وقتی IPv6 هست
 		foreach (var (cc, pre) in Nat64Prefixes)
 		{
-			A(new[] { auto, fo }, $"wg-nat64-{cc}", $"--wg --peer [{pre}a29f:c001]:2408", np++, 0);        // 162.159.192.1:2408
-			A(new[] { auto, fo }, $"masque-nat64-{cc}", $"--masque --h2 --peer [{pre}a29f:c601]:443", np++, 0); // 162.159.198.1:443
+			A(n64, $"wg-nat64-{cc}", $"--wg --peer [{pre}a29f:c001]:2408", np++, 0);        // 162.159.192.1:2408
+			A(n64, $"masque-nat64-{cc}", $"--masque --h2 --peer [{pre}a29f:c601]:443", np++, 0); // 162.159.198.1:443
 		}
 		A(new[] { auto, Mode.WireGuard }, "wg", "--wg", 10813, 0);
 		A(new[] { auto, Mode.Masque }, "masque", "--masque --h2", 10812, 0);   // HTTP/2 روی TCP؛ QUIC در ایران معمولاً بسته است
@@ -240,7 +241,7 @@ internal sealed class Tunnel : IDisposable
 	/// همهٔ روش‌ها هم‌زمان؛ «رفع فیلتر و تحریم کامل» برتری دارد: اگر روش دیگری زودتر وصل شد،
 	/// تا مدتی متناسب با زمان آن (۱۰ تا ۳۰ ثانیه) منتظر روش‌های رفع تحریم می‌مانیم؛ اگر خیلی کندتر بودند، همان روش سریع برنده است.
 	/// </summary>
-	static bool HasIPv6()
+	internal static bool HasIPv6()
 	{
 		try
 		{
