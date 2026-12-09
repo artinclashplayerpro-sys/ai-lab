@@ -113,7 +113,7 @@ internal sealed class Candidate : IDisposable
 	internal readonly string Name; internal readonly int Port; internal readonly bool Foreign, Psiphon;
 	readonly string args; readonly int delay;
 	Proc proc;
-	internal Trace Trace;
+	internal Trace Trace; internal string Why;
 	internal TimeSpan Took;
 
 	Candidate(string name, string args, int port, int delay)
@@ -149,7 +149,9 @@ internal sealed class Candidate : IDisposable
 		{
 			// خروجی واقعاً خارجی (نه IP ایرانیِ WARP): aether → warp → psiphon → اینترنت
 			A(new[] { auto, fo, Mode.Psiphon }, "warp-psiphon", $"--masque --h2 --psiphon {pb}", 10816, 0);
+			A(new[] { auto, fo, Mode.Psiphon }, "wg-psiphon", $"--wg --psiphon {pb}", 10819, 0);      // WireGuard در ایران سریع وصل می‌شود
 			A(new[] { auto, fo, Mode.Psiphon }, "psiphon", $"--psiphon-only {pb}", 10817, 0);
+			A(new[] { auto, fo, Mode.Psiphon }, "psiphon-cdn", $"--psiphon-only --psiphon-mode cdn {pb}", 10820, 0); // فقط meek پشت CDN
 		}
 		return l;
 	}
@@ -162,17 +164,25 @@ internal sealed class Candidate : IDisposable
 		{
 			if (delay > 0) await Task.Delay(delay * 1000, ct);
 			proc = new Proc(Paths.Engine("aether.exe"), args, "aether-" + Name);
+			int restarts = 0;
 			while (sw.Elapsed.TotalSeconds < 180)
 			{
 				await Task.Delay(1500, ct);
-				if (proc.Exited) return false;
+				if (proc.Exited)
+				{
+					// Psiphon بار اول فهرست سرورها را می‌گیرد و گاهی زود می‌بندد؛ دوباره امتحان کن
+					if (!Psiphon || ++restarts > 3) { Why = "موتور بسته شد"; return false; }
+					proc.Dispose(); await Task.Delay(1000, ct);
+					proc = new Proc(Paths.Engine("aether.exe"), args, "aether-" + Name);
+					continue;
+				}
 				var t = await Trace.ViaSocksAsync(Port, 7000, ct);
 				if (t == null || !(t.IsWarp || Psiphon)) continue;
 				// نشتی: خروجی‌ای که هنوز کشور ایران نشان بدهد برای «تحریم کامل» قبول نیست
 				// (WARP عادی IP هم‌منطقهٔ کاربر می‌دهد و سایت‌های تحریمی آن را ایران می‌بینند)
 				if ((Foreign || Psiphon) && string.Equals(t.Loc, "IR", StringComparison.OrdinalIgnoreCase))
 				{
-					if (++irHits >= 3) return false;
+					if (++irHits >= 3) { Why = "خروجی ایران بود (برای تحریم رد شد)"; return false; }
 					continue;
 				}
 				Trace = t; Took = sw.Elapsed; return true;
@@ -215,7 +225,7 @@ internal sealed class Tunnel : IDisposable
 			var dt = (Task<bool>)done;
 			pending.Remove(dt);
 			var c = tasks[dt];
-			if (!await dt) { log.Report($"✗ {c.Name} وصل نشد"); continue; }
+			if (!await dt) { log.Report($"✗ {c.Name}: {c.Why ?? "وصل نشد"}"); continue; }
 			log.Report($"✓ {c.Name} در {c.Took.TotalSeconds:0} ثانیه وصل شد ({c.Trace.Loc}، {c.Trace.Colo})");
 			bool foreignLeft = pending.Any(t => tasks[t].Foreign);
 			if (c.Foreign || !foreignLeft || mode != Mode.Auto) winner = c;
