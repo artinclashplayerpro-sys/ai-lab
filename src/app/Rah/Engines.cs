@@ -132,9 +132,11 @@ internal sealed class Candidate : IDisposable
 	internal string Title => Foreign ? "رفع فیلتر و تحریم کامل" : Name == "wg" ? "WireGuard" : "MASQUE";
 
 	/// <summary>کاندیداهای یک حالت انتخابی.</summary>
+	/// <summary>کشور خروجی Psiphon (کد دوحرفی) یا null برای خودکار؛ فقط در حالت Psiphon.</summary>
+	internal static string PsiphonRegion;
 	internal static List<Candidate> For(Mode m)
 	{
-		string ps = Paths.Engine("psiphon-tunnel-core.exe"), pb = $"--psiphon-bin \"{ps}\"";
+		string ps = Paths.Engine("psiphon-tunnel-core.exe"), pb = $"--psiphon-bin \"{ps}\"" + (m == Mode.Psiphon && !string.IsNullOrEmpty(PsiphonRegion) ? " --psiphon-region " + PsiphonRegion : "");
 		bool hasPs = File.Exists(ps);
 		var l = new List<Candidate>();
 		void A(Mode[] ms, string n, string a, int port, int d) { if (ms.Contains(m)) l.Add(new Candidate(n, a, port, d)); }

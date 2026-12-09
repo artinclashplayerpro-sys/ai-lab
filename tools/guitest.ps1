@@ -45,7 +45,7 @@ function Dump($procId) { foreach ($h in (All $procId)) { $t = [W]::Text($h); if 
 function Badge($procId) { foreach ($h in (All $procId)) { $t = [W]::Text($h); if ($t -like '●*') { return $t } }; '' }
 
 # --- Psiphon smoke (US runner) ---
-foreach ($c in @(@{n='psiphon-only';a='--psiphon-only';port=10917}, @{n='warp-psiphon';a="--masque --h2 --psiphon --psiphon-bind 127.0.0.1:10916";port=10916})) {
+foreach ($c in @(@{n='psiphon-only';a='--psiphon-only';port=10917}, @{n='warp-psiphon';a="--masque --h2 --psiphon --psiphon-bind 127.0.0.1:10916";port=10916}, @{n='psiphon-DE';a='--psiphon-only --psiphon-region DE';port=10918}, @{n='psiphon-JP';a='--psiphon-only --psiphon-region JP';port=10919})) {
   $d = "$env:TEMP\ps-$($c.n)"; New-Item -ItemType Directory -Force $d | Out-Null
   $bind = if ($c.n -eq 'warp-psiphon') { 10926 } else { $c.port }
   $args2 = "$($c.a) --psiphon-bin `"$PWD\engines\psiphon-tunnel-core.exe`" --psiphon-dir `"$d\psiphon`" --bind 127.0.0.1:$bind --scan turbo -4 --config `"$d\aether.toml`" --masque-config `"$d\aether-masque.toml`""

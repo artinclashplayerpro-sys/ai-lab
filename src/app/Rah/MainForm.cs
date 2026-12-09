@@ -11,7 +11,7 @@ namespace Rah;
 
 internal sealed class MainForm : Form
 {
-	internal const string Version = "0.9.7";
+	internal const string Version = "0.9.8";
 	const string Telegram = "https://t.me/rahvpnconnect";
 	static readonly Color Bg = Color.FromArgb(15, 23, 42), Card = Color.FromArgb(30, 41, 59), Fg = Color.FromArgb(226, 232, 240),
 		Dim = Color.FromArgb(148, 163, 184), Green = Color.FromArgb(34, 197, 94), Red = Color.FromArgb(239, 68, 68), Amber = Color.FromArgb(245, 158, 11), Blue = Color.FromArgb(59, 130, 246);
@@ -22,7 +22,12 @@ internal sealed class MainForm : Form
 	readonly System.Windows.Forms.Timer remoteTimer = new() { Interval = 3600_000 }, beatTimer = new() { Interval = 600_000 };
 	Remote.Info remote; string bannerUrl; readonly System.Collections.Generic.HashSet<string> seen = new();
 	readonly RoundButton power;
-	readonly ComboBox mode;
+	readonly ComboBox mode, region;
+	static readonly (string Code, string Name)[] Regions = {
+		("", "کشور: خودکار"), ("DE", "آلمان"), ("NL", "هلند"), ("GB", "انگلستان"), ("FR", "فرانسه"), ("US", "آمریکا"), ("CA", "کانادا"),
+		("SE", "سوئد"), ("FI", "فنلاند"), ("NO", "نروژ"), ("DK", "دانمارک"), ("CH", "سوئیس"), ("AT", "اتریش"), ("BE", "بلژیک"),
+		("IE", "ایرلند"), ("ES", "اسپانیا"), ("IT", "ایتالیا"), ("PL", "لهستان"), ("CZ", "چک"), ("RO", "رومانی"), ("RS", "صربستان"),
+		("LT", "لیتوانی"), ("JP", "ژاپن"), ("SG", "سنگاپور"), ("IN", "هند"), ("ID", "اندونزی"), ("AU", "استرالیا") };
 	readonly CheckBox irDirect;
 	readonly TextBox logBox;
 	readonly System.Windows.Forms.Timer watch = new() { Interval = 3000 };
@@ -61,7 +66,11 @@ internal sealed class MainForm : Form
 		mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Bg, ForeColor = Fg, Bounds = new Rectangle(14, 30, 352, 28) };
 		mode.Items.AddRange(ModeNames);
 		irDirect = new CheckBox { Text = "سایت‌های .ir مستقیم (بدون تونل)", Checked = true, ForeColor = Dim, Bounds = new Rectangle(14, 62, 352, 24) };
-		panel.Controls.Add(mode); panel.Controls.Add(irDirect);
+		region = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Bg, ForeColor = Fg, Bounds = new Rectangle(14, 60, 160, 26), Visible = false };
+		foreach (var rg in Regions) region.Items.Add(rg.Code == "" ? rg.Name : $"{rg.Name} ({rg.Code})");
+		region.SelectedIndex = 0;
+		mode.SelectedIndexChanged += (s, e) => UpdateRegion();
+		panel.Controls.Add(mode); panel.Controls.Add(region); panel.Controls.Add(irDirect);
 		Controls.Add(panel);
 
 		logBox = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Card, ForeColor = Dim,
@@ -145,13 +154,15 @@ internal sealed class MainForm : Form
 
 	async Task Connect()
 	{
-		busy = true; mode.Enabled = irDirect.Enabled = false;
+		busy = true; mode.Enabled = irDirect.Enabled = region.Enabled = false;
 		SetState("در حال اتصال", Amber, "لغو", Amber);
 		method.Text = ""; info.Text = "همهٔ روش‌ها هم‌زمان امتحان می‌شوند…";
 		cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
 		tunnel = new Tunnel();
 		try
 		{
+			Candidate.PsiphonRegion = region.SelectedIndex > 0 ? Regions[region.SelectedIndex].Code : null;
+			if (Candidate.PsiphonRegion != null && (Mode)mode.SelectedIndex == Mode.Psiphon) Log($"کشور سایفون: {Regions[region.SelectedIndex].Name}");
 			var t = await Task.Run(() => tunnel.ConnectAsync((Mode)mode.SelectedIndex, irDirect.Checked, new Progress<string>(Log), cts.Token));
 			var a = tunnel.Active;
 			SetState("متصل", Green, "قطع", Green);
@@ -167,7 +178,7 @@ internal sealed class MainForm : Form
 			info.Text = ex is OperationCanceledException ? "لغو شد" : "وصل نشد";
 			if (!(ex is OperationCanceledException)) Log("خطا: " + ex.Message);
 		}
-		finally { busy = false; mode.Enabled = irDirect.Enabled = true; }
+		finally { busy = false; mode.Enabled = irDirect.Enabled = region.Enabled = true; }
 	}
 
 	void Disconnect()
@@ -176,14 +187,23 @@ internal sealed class MainForm : Form
 		SetState("قطع", Red, "اتصال", Red); method.Text = ""; info.Text = "قطع شد"; Log("قطع شد");
 	}
 
+	void UpdateRegion()
+	{
+		bool ps = (Mode)mode.SelectedIndex == Mode.Psiphon;
+		region.Visible = ps;
+		irDirect.Bounds = ps ? new Rectangle(182, 62, 184, 24) : new Rectangle(14, 62, 352, 24);
+		irDirect.Text = ps ? ".ir مستقیم (بدون تونل)" : "سایت‌های .ir مستقیم (بدون تونل)";
+	}
 	void LoadSettings()
 	{
 		mode.SelectedIndex = 0;
-		try { var s = File.ReadAllLines(SettingsFile); mode.SelectedIndex = Math.Min(int.Parse(s[0]), ModeNames.Length - 1); irDirect.Checked = s[1] == "1"; } catch { }
+		try { var s = File.ReadAllLines(SettingsFile); mode.SelectedIndex = Math.Min(int.Parse(s[0]), ModeNames.Length - 1); irDirect.Checked = s[1] == "1";
+			if (s.Length > 2) { int i = Array.FindIndex(Regions, x => x.Code == s[2]); if (i >= 0) region.SelectedIndex = i; } } catch { }
+		UpdateRegion();
 	}
 	void SaveSettings()
 	{
-		try { Directory.CreateDirectory(Paths.Root); File.WriteAllLines(SettingsFile, new[] { mode.SelectedIndex.ToString(), irDirect.Checked ? "1" : "0" }); } catch { }
+		try { Directory.CreateDirectory(Paths.Root); File.WriteAllLines(SettingsFile, new[] { mode.SelectedIndex.ToString(), irDirect.Checked ? "1" : "0", Regions[Math.Max(0, region.SelectedIndex)].Code }); } catch { }
 	}
 }
 
