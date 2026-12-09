@@ -1,0 +1,135 @@
+package com.rahvpn.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import hev.htproxy.TProxyService
+import java.io.File
+import kotlin.concurrent.thread
+
+/**
+ * سرویس VPN: مسابقهٔ روش‌های Aether، سپس TUN سراسری (IPv4 + IPv6) → hev-socks5-tunnel → SOCKS برنده.
+ * خود برنامه (و پروسه‌های aether) با addDisallowedApplication از تونل مستثنا هستند.
+ */
+class RahVpnService : VpnService() {
+    private var tun: ParcelFileDescriptor? = null
+    private var active: Candidate? = null
+    private var hevRunning = false
+    @Volatile private var gen = 0   // هر اتصال/قطع یک نسل جدید؛ کارهای نسل قبلی لغو می‌شوند
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> { teardown("قطع شد"); stopForegroundCompat(); stopSelf(); return START_NOT_STICKY }
+            ACTION_CONNECT, ACTION_RECONNECT -> {
+                foreground("در حال اتصال…")
+                val mode = Mode.values().getOrElse(intent.getIntExtra(EXTRA_MODE, App.prefs(this).getInt("mode", 0))) { Mode.Auto }
+                teardown(null)
+                val my = ++gen
+                thread(name = "connect") { connect(mode, my) }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun connect(mode: Mode, my: Int) {
+        val cancelled = { my != gen }
+        State.set(State.S.Connecting, "همهٔ روش‌ها هم‌زمان امتحان می‌شوند…")
+        Candidate.killStale(this)
+        val w = Candidate.race(this, mode, { State.log(it) }, cancelled)
+        if (cancelled()) { w?.dispose(); return }
+        if (w == null) { fail(my, "هیچ روشی وصل نشد"); return }
+        synchronized(this) {
+            if (cancelled()) { w.dispose(); return }
+            active = w
+            State.log("برنده: ${w.name} (${w.title}) — راه‌اندازی تونل سراسری…")
+            try {
+                val b = Builder()
+                    .setSession(getString(R.string.app_name)).setMtu(1500).setBlocking(false)
+                    .addAddress("172.19.0.1", 30).addAddress("fdfe:dcba:9876::1", 126)
+                    .addRoute("0.0.0.0", 0).addRoute("::", 0)   // IPv6 هم وارد تونل می‌شود تا IP ایرانی نشت نکند
+                    .addDnsServer("1.1.1.1")
+                    .addDisallowedApplication(packageName)
+                    .setConfigureIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+                val fd = b.establish() ?: throw Exception("مجوز VPN داده نشده")
+                tun = fd
+                val cfg = File(cacheDir, "hev.yml")
+                cfg.writeText("tunnel:\n  mtu: 1500\nsocks5:\n  port: ${w.port}\n  address: 127.0.0.1\n  udp: 'udp'\nmisc:\n  task-stack-size: 81920\n  log-level: warn\n")
+                TProxyService.TProxyStartService(cfg.path, fd.fd)
+                hevRunning = true
+            } catch (e: Exception) { fail(my, "تونل ساخته نشد: ${e.message}"); return }
+        }
+        val t = w.trace
+        State.socksPort = w.port
+        State.set(State.S.On, "روش ${w.name} • ${w.tookMs / 1000} ثانیه • IP ${t?.ip} (${t?.loc})", w.title, w.name)
+        State.log("متصل: ${w.title} از طریق ${w.name} — خروجی ${t?.loc}/${t?.colo} warp=${t?.warp}")
+        android.util.Log.i("RahVPN", "RAH_CONNECTED method=${w.name} ip=${t?.ip} loc=${t?.loc} colo=${t?.colo} warp=${t?.warp}")
+        foreground("متصل • ${w.title} • ${t?.loc ?: ""}")
+        thread(isDaemon = true) { (application as App).beat() }
+        // نگهبان: اگر موتور برنده بسته شد، دوباره وصل می‌شویم
+        while (my == gen) {
+            Thread.sleep(3000)
+            if (my == gen && w.exited) { State.log("اتصال افتاد؛ اتصال دوباره…"); reconnect(this, mode); return }
+        }
+    }
+
+    private fun fail(my: Int, msg: String) {
+        if (my != gen) return
+        State.log("خطا: $msg")
+        teardown(null)
+        State.set(State.S.Off, "وصل نشد")
+        stopForegroundCompat(); stopSelf()
+    }
+
+    @Synchronized private fun teardown(msg: String?) {
+        gen++
+        State.socksPort = null
+        if (hevRunning) { try { TProxyService.TProxyStopService() } catch (_: Throwable) { }; hevRunning = false }
+        try { tun?.close() } catch (_: Exception) { }
+        tun = null
+        active?.dispose(); active = null
+        Candidate.killStale(this)
+        if (msg != null) { State.set(State.S.Off, msg); State.log(msg) }
+    }
+
+    override fun onRevoke() { teardown("قطع شد (مجوز VPN گرفته شد)"); stopForegroundCompat(); stopSelf() }
+    override fun onDestroy() { if (tun != null || active != null) teardown("قطع شد"); super.onDestroy() }
+
+    private fun foreground(text: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("vpn", getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1, Intent(this, RahVpnService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        @Suppress("DEPRECATION")
+        val nb = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "vpn") else Notification.Builder(this)
+        val n = nb.setContentTitle("راه VPN").setContentText(text).setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentIntent(open).setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "قطع", stop).build()).build()
+        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(1, n)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun stopForegroundCompat() { if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else stopForeground(true) }
+
+    companion object {
+        const val ACTION_CONNECT = "com.rahvpn.app.CONNECT"
+        const val ACTION_RECONNECT = "com.rahvpn.app.RECONNECT"
+        const val ACTION_STOP = "com.rahvpn.app.STOP"
+        const val EXTRA_MODE = "mode"
+
+        private fun send(c: Context, action: String, mode: Mode? = null) {
+            val i = Intent(c, RahVpnService::class.java).setAction(action)
+            if (mode != null) i.putExtra(EXTRA_MODE, mode.ordinal)
+            if (Build.VERSION.SDK_INT >= 26 && action != ACTION_STOP) c.startForegroundService(i) else c.startService(i)
+        }
+        fun start(c: Context, mode: Mode) = send(c, ACTION_CONNECT, mode)
+        fun reconnect(c: Context, mode: Mode? = null) = send(c, ACTION_RECONNECT, mode)
+        fun stop(c: Context) { if (State.status != State.S.Off) send(c, ACTION_STOP) }
+    }
+}
