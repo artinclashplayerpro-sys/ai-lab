@@ -6,7 +6,13 @@ namespace Rah;
 /// پیکربندی sing-box 1.12+ : TUN سراسری → SOCKS موتور برنده؛ .ir و شبکهٔ محلی مستقیم.</summary>
 internal static class SingBoxConfig
 {
-	internal static string Build(int socksPort, bool irDirect)
+	/// <summary>سرورهایی که موتور الان به آن‌ها وصل است از TUN بیرون می‌مانند تا اتصالشان با بالا آمدن TUN قطع نشود.</summary>
+	static string Excl(System.Collections.Generic.IEnumerable<string> ips)
+	{
+		var l = ips == null ? new System.Collections.Generic.List<string>() : System.Linq.Enumerable.ToList(System.Linq.Enumerable.Distinct(ips));
+		return l.Count == 0 ? "" : ", \"route_exclude_address\": [" + string.Join(", ", System.Linq.Enumerable.Select(l, x => "\"" + x + (x.Contains(":") ? "/128" : "/32") + "\"")) + "]";
+	}
+	internal static string Build(int socksPort, bool irDirect, System.Collections.Generic.IEnumerable<string> bypass = null)
 	{
 		string ir = "[\"ir\", \"xn--mgba3a4f16a\"]";
 		string procs = "[\"aether.exe\", \"sing-box.exe\", \"psiphon-tunnel-core.exe\"]";
@@ -28,7 +34,7 @@ internal static class SingBoxConfig
   },
   "inbounds": [
     { "type": "tun", "tag": "tun-in", "interface_name": "RahVPN", "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"], "mtu": 1400,
-      "auto_route": true, "strict_route": true, "stack": "system" }
+      "auto_route": true, "strict_route": true, "stack": "system"{{Excl(bypass)}} }
   ],
   "outbounds": [
     { "type": "socks", "tag": "proxy", "server": "127.0.0.1", "server_port": {{socksPort}} },

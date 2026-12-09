@@ -40,6 +40,30 @@ internal sealed class Proc : IDisposable
 		try { if (!p.HasExited) p.Kill(); p.WaitForExit(3000); } catch { }
 		lock (log) try { log.Dispose(); } catch { }
 	}
+	/// <summary>آدرس‌های راه دور اتصال‌های TCP برقرار پردازش‌هایی با این نام (از netstat).</summary>
+	internal static List<string> RemoteIps(string procName)
+	{
+		var res = new List<string>();
+		try
+		{
+			var pids = new HashSet<int>(Process.GetProcessesByName(procName).Select(x => x.Id));
+			if (pids.Count == 0) return res;
+			var si = new ProcessStartInfo("netstat", "-ano -p tcp") { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
+			using var n = Process.Start(si);
+			string all = n.StandardOutput.ReadToEnd(); n.WaitForExit(5000);
+			foreach (var line in all.Split('\n'))
+			{
+				var f = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+				if (f.Length < 5 || f[0] != "TCP" || f[3] != "ESTABLISHED" || !int.TryParse(f[4], out int pid) || !pids.Contains(pid)) continue;
+				string ep = f[2]; int c = ep.LastIndexOf(':'); if (c <= 0) continue;
+				string ip = ep.Substring(0, c).Trim('[', ']');
+				if (ip.StartsWith("127.") || ip == "::1" || ip.StartsWith("0.")) continue;
+				res.Add(ip);
+			}
+		}
+		catch { }
+		return res.Distinct().ToList();
+	}
 	internal static void KillTree(int pid)
 	{
 		try { using var k = Process.Start(new ProcessStartInfo("taskkill", $"/PID {pid} /T /F") { UseShellExecute = false, CreateNoWindow = true }); k.WaitForExit(5000); } catch { }
@@ -307,7 +331,9 @@ internal sealed class Tunnel : IDisposable
 		active = await RaceAsync(mode, log, ct) ?? throw new Exception("هیچ روشی وصل نشد. لاگ‌ها: " + Paths.Logs);
 		log.Report($"برنده: {active.Name} ({active.Title}) — راه‌اندازی تونل سراسری…");
 		string cfg = Path.Combine(Paths.Root, "sing-box.json");
-		File.WriteAllText(cfg, SingBoxConfig.Build(active.Port, irDirect), new UTF8Encoding(false));
+		var bypass = active.Psiphon ? Proc.RemoteIps("psiphon-tunnel-core") : new List<string>();
+		if (bypass.Count > 0) log.Report($"سرورهای Psiphon بیرون از تونل: {bypass.Count} آدرس");
+		File.WriteAllText(cfg, SingBoxConfig.Build(active.Port, irDirect, bypass), new UTF8Encoding(false));
 		singBox = new Proc(Paths.Engine("sing-box.exe"), $"run -c \"{cfg}\"", "sing-box");
 		for (int i = 0; i < 40 && !TunUp(); i++)
 		{
