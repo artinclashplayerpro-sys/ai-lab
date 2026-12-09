@@ -77,11 +77,14 @@ internal sealed class MainForm : Form
 			Font = new Font("Segoe UI", 8.5f), Bounds = new Rectangle(20, 480, 380, 112), RightToLeft = RightToLeft.Yes };
 		Controls.Add(logBox);
 
-		var about = new LinkLabel { Text = "درباره ما (کانال تلگرام)", LinkColor = Blue, ActiveLinkColor = Fg, Bounds = new Rectangle(210, 604, 190, 24), TextAlign = ContentAlignment.MiddleCenter };
+		var about = new LinkLabel { Text = "درباره ما (کانال تلگرام)", LinkColor = Blue, ActiveLinkColor = Fg, Bounds = new Rectangle(20, 604, 380, 24), TextAlign = ContentAlignment.MiddleCenter };
 		about.LinkClicked += (s, e) => { try { System.Diagnostics.Process.Start(Telegram); } catch { Clipboard.SetText(Telegram); } };
 		Controls.Add(about);
-		var fix = new LinkLabel { Text = "ترمیم اینترنت سیستم", LinkColor = Blue, ActiveLinkColor = Fg, Bounds = new Rectangle(20, 604, 190, 24), TextAlign = ContentAlignment.MiddleCenter };
-		fix.LinkClicked += async (s, e) =>
+		// تنظیمات (چرخ‌دنده): کارهای کم‌کاربرد مثل ترمیم اینترنت اینجا هستند تا جلوی چشم نباشند
+		var settingsMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes, Font = new Font("Segoe UI", 9.5f) };
+		var fix = new ToolStripMenuItem("ترمیم اینترنت سیستم");
+		fix.ToolTipText = "اگر بعد از قطع، اینترنت یا VPNهای دیگر مختل شدند";
+		fix.Click += async (s, e) =>
 		{
 			if (busy) return;
 			if (tunnel != null) Disconnect();
@@ -89,7 +92,12 @@ internal sealed class MainForm : Form
 			await Task.Run(() => NetFix.Cleanup(true));
 			Log("ترمیم شبکه انجام شد."); fix.Enabled = true;
 		};
-		Controls.Add(fix);
+		settingsMenu.Items.Add(fix);
+		var gear = new Button { Text = "⚙", Font = new Font("Segoe UI Symbol", 12f), ForeColor = Dim, BackColor = Bg, FlatStyle = FlatStyle.Flat, Bounds = new Rectangle(360, 56, 36, 30), TabStop = false, Cursor = Cursors.Hand };
+		gear.FlatAppearance.BorderSize = 0; gear.AccessibleName = "تنظیمات";
+		new ToolTip().SetToolTip(gear, "تنظیمات");
+		gear.Click += (s, e) => settingsMenu.Show(gear, new Point(0, gear.Height));
+		Controls.Add(gear);
 
 		LoadSettings();
 		Task.Run(() => { Proc.KillStrays(); NetFix.Cleanup(false); }); // بعد از کرش قبلی
