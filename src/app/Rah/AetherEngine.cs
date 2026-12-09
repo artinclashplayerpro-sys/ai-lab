@@ -104,7 +104,7 @@ internal class AetherEngine : EngineBase
 			case "masque":
 			case "wg":
 				// Mode های ساده - اگر endpoint داریم، با --endpoint اضافه می‌کنیم
-				if (!string.IsNullOrEmpty(warpEndpoint))
+				if (false && !string.IsNullOrEmpty(warpEndpoint))
 				{
 					args = $"--{mode} --peer {warpEndpoint} --bind {bindAddress}:{bindPort} {CommonArgs}";
 					System.Diagnostics.Debug.WriteLine($"[AetherEngine] Using explicit endpoint: {warpEndpoint}");

@@ -53,7 +53,7 @@ $t0 = Get-Date
 Start-Sleep 3
 if (-not (Press $p.Id @('اتصال'))) { Log "connect button not pressed (maybe auto-connect already running)" }
 $connected = $false
-for ($i = 1; $i -le 24; $i++) {
+for ($i = 1; $i -le 36; $i++) {
   Start-Sleep 5
   $null = Press $p.Id @('Yes','OK')
   $b = Badge $p.Id

@@ -1171,7 +1171,10 @@ internal sealed class Home : Form
 							throw new Notice("RAH-E1001", $"حالت عملیاتی پشتیبانی نمی‌شود: {op}");
 					}
 					
+					int gen0 = network.Read();
 					connectionResult = await engineOrchestrator.ConnectAsync(mode, endpoint, routing, progress, src.Token);
+					// HOTFIX3: orchestrator همیشه Generation=0 برمی‌گرداند و نتیجهٔ موفق «شبکه تغییر کرد» دور ریخته می‌شد
+					if (connectionResult != null) connectionResult.Generation = gen0;
 				}
 				if (connectionResult == null)
 				{

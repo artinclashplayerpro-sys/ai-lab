@@ -75,7 +75,7 @@ internal class EngineOrchestrator : IDisposable
 		try
 		{
 			// Mode 4: Two-hop fallback chain برای اتصال خارجی
-			if (mode == ProtocolMode.ForeignNat64)
+			if (mode == ProtocolMode.ForeignNat64 || mode == ProtocolMode.AutoSmart)
 			{
 				System.Diagnostics.Debug.WriteLine($"[EngineOrchestrator] Using fallback chain for ForeignNat64");
 				return await ConnectRaceAsync(routing, progress, cancel);
