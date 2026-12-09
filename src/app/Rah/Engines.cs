@@ -33,7 +33,24 @@ internal sealed class Proc : IDisposable
 	}
 	void Write(string l) { if (l != null) lock (log) try { log.WriteLine(l); } catch { } }
 	internal bool Exited { get { try { return p.HasExited; } catch { return true; } } }
-	public void Dispose() { try { if (!p.HasExited) p.Kill(); p.WaitForExit(3000); } catch { } lock (log) try { log.Dispose(); } catch { } }
+	public void Dispose()
+	{
+		// کل درخت پردازش: psiphon-tunnel-core فرزند aether است و اگر زنده بماند قفل پوشهٔ دادهٔ Psiphon را نگه می‌دارد
+		try { KillTree(p.Id); } catch { }
+		try { if (!p.HasExited) p.Kill(); p.WaitForExit(3000); } catch { }
+		lock (log) try { log.Dispose(); } catch { }
+	}
+	internal static void KillTree(int pid)
+	{
+		try { using var k = Process.Start(new ProcessStartInfo("taskkill", $"/PID {pid} /T /F") { UseShellExecute = false, CreateNoWindow = true }); k.WaitForExit(5000); } catch { }
+	}
+	/// <summary>پردازش‌های جامانده از اجرای قبلی (مثلاً بعد از کرش) که از پوشهٔ engines ما اجرا شده‌اند.</summary>
+	internal static void KillStrays()
+	{
+		foreach (var n in new[] { "psiphon-tunnel-core", "aether" })
+			foreach (var x in Process.GetProcessesByName(n))
+				try { if (x.MainModule.FileName.StartsWith(Paths.Engine(""), StringComparison.OrdinalIgnoreCase)) { x.Kill(); x.WaitForExit(3000); } } catch { } finally { x.Dispose(); }
+	}
 }
 
 internal static class Paths
@@ -214,6 +231,7 @@ internal sealed class Tunnel : IDisposable
 	/// </summary>
 	internal async Task<Candidate> RaceAsync(Mode mode, IProgress<string> log, CancellationToken ct)
 	{
+		Proc.KillStrays();
 		var all = Candidate.For(mode);
 		log.Report($"اجرای هم‌زمان {all.Count} روش: {string.Join("، ", all.Select(c => c.Name))}");
 		using var race = CancellationTokenSource.CreateLinkedTokenSource(ct);

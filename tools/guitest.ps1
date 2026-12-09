@@ -83,6 +83,12 @@ if ($connected) {
   $null = Press $p.Id @('سنجش وضعیت')
   Start-Sleep 20; Shot '05-after-check'; Dump $p.Id
   $null = Press $p.Id @('قطع'); Start-Sleep 8; Shot '06-disconnected'
+  Log "orphans after disconnect: $((Get-Process psiphon-tunnel-core,aether -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ',')"
+  # اتصال دوباره (باگ قفل Psiphon بعد از قطع)
+  $null = Press $p.Id @('اتصال'); $t1 = Get-Date
+  while (((Get-Date) - $t1).TotalSeconds -lt 120) { Start-Sleep 4; if ((Badge $p.Id) -like '*متصل*') { break } }
+  Log "RECONNECT badge='$(Badge $p.Id)' after $([int]((Get-Date)-$t1).TotalSeconds)s"; Shot '07-reconnected'; Dump $p.Id
+  $null = Press $p.Id @('قطع'); Start-Sleep 5
 }
 Get-ChildItem "$env:LOCALAPPDATA\RahVPN\logs" -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName shots\ }
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
