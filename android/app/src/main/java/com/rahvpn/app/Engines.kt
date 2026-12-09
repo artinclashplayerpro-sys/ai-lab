@@ -73,7 +73,7 @@ class Candidate(ctx: Context, val name: String, args: String, val port: Int, pri
         // با --psiphon پروکسی خروجی خارجی روی --psiphon-bind است (= port)؛ تونل خود aether روی port+10
         val chained = "--psiphon" in args.split(" ")
         val ps = if (!psiphon) emptyList() else listOf("--psiphon-bin", File(ctx.applicationInfo.nativeLibraryDir, "libpsiphon.so").path,
-            "--psiphon-dir", "$id/psiphon") + (if (chained) listOf("--psiphon-bind", "127.0.0.1:$port") else emptyList())
+            "--psiphon-dir", "$id/psiphon") + (if (chained) listOf("--psiphon-bind", "127.0.0.1:$port") else listOf("--psiphon-config", dnsConfig(ctx, id)))
         argv = listOf(exe) + args.split(" ") + ps + listOf("--bind", "127.0.0.1:${if (chained) port + 10 else port}", "--scan", "turbo", "-4", "--quick-reconnect", "--fragment",
             "--config", "$id/aether.toml", "--masque-config", "$id/aether-masque.toml")
     }
@@ -115,6 +115,22 @@ class Candidate(ctx: Context, val name: String, args: String, val port: Int, pri
     private fun sleepUnlessCancelled(ms: Long) {
         val end = System.currentTimeMillis() + ms
         while (!cancelled && System.currentTimeMillis() < end) Thread.sleep(100)
+    }
+
+    /**
+     * psiphon-tunnel-core یک باینری Go استاتیک لینوکسی است و در اندروید /etc/resolv.conf ندارد؛ بدون این،
+     * psiphon-only (بدون تونل WARP) هیچ نامی را resolve نمی‌کند. DNSهای شبکهٔ فعلی گوشی + چند DNS عمومی را به آن می‌دهیم.
+     */
+    private fun dnsConfig(ctx: Context, id: String): String {
+        val dns = ArrayList<String>()
+        try {
+            val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+            cm.activeNetwork?.let { n -> cm.getLinkProperties(n)?.dnsServers?.forEach { a -> a.hostAddress?.let { h -> if (!h.contains(':')) dns.add(h) } } }
+        } catch (_: Exception) { }
+        dns.addAll(listOf("1.1.1.1", "8.8.8.8", "9.9.9.9"))
+        val f = File(id, "psiphon-dns.json")
+        f.writeText("{\"DNSResolverAlternateServers\": [" + dns.distinct().joinToString(",") { "\"$it\"" } + "]}")
+        return f.path
     }
 
     /** موتور و زیرپروسه‌هایش (psiphon-tunnel-core) را می‌بندد. */
