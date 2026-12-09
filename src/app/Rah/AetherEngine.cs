@@ -82,7 +82,8 @@ internal class AetherEngine : EngineBase
 			case "gool-classic":
 				// Mode های two-hop - Aether خودش endpoint detection می‌کند
 				// هیچ parameter اضافی برای endpoint نمی‌دهیم
-				args = $"--{mode} --bind {bindAddress}:{bindPort} {CommonArgs}";
+				// mim روی HTTP/3 لبه داخلی را با 0x102 می‌بندد؛ HTTP/2-in-HTTP/2 پایدار و ~۳ ثانیه است
+				args = $"--{mode} --bind {bindAddress}:{bindPort} {CommonArgs}" + (mode == "mim" ? " --h2" : "");
 				System.Diagnostics.Debug.WriteLine($"[AetherEngine] Using auto-scan for mode: {mode}");
 				break;
 			

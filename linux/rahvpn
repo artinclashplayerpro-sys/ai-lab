@@ -3,7 +3,7 @@
 # Aether v2.4.0 (SOCKS5) + sing-box 1.14.7 (TUN, optional, needs root)
 set -u
 
-VERSION="0.8.0-beta-HOTFIX2.2-linux"
+VERSION="0.8.0-beta-HOTFIX2.3-linux"
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 ENG="$HERE/engines"
 AETHER="$ENG/aether"
@@ -66,7 +66,8 @@ socks_ok() {
 start_aether() { # $1 mode, $2 peer
   local mode="$1" peer="${2:-}" args log ts
   case "$mode" in
-    gool|mim|gool-classic) args="--$mode --bind $BIND_HOST:$BIND_PORT $COMMON_ARGS" ;;
+    gool|gool-classic) args="--$mode --bind $BIND_HOST:$BIND_PORT $COMMON_ARGS" ;;
+    mim) args="--mim --h2 --bind $BIND_HOST:$BIND_PORT $COMMON_ARGS" ;;
     masque|wg) if [ -n "$peer" ]; then args="--$mode --peer $peer --bind $BIND_HOST:$BIND_PORT $COMMON_ARGS"; else args="--$mode --bind $BIND_HOST:$BIND_PORT $COMMON_ARGS"; fi ;;
     *) err "mode نامعتبر: $mode"; return 2 ;;
   esac
