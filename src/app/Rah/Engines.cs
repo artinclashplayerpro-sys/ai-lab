@@ -151,7 +151,7 @@ internal sealed class Candidate : IDisposable
 	/// <summary>اجرا و صبر تا وقتی اینترنت واقعاً از داخل این روش کار کند.</summary>
 	internal async Task<bool> RunAsync(CancellationToken ct)
 	{
-		var sw = Stopwatch.StartNew();
+		var sw = Stopwatch.StartNew(); int irHits = 0;
 		try
 		{
 			if (delay > 0) await Task.Delay(delay * 1000, ct);
@@ -161,7 +161,15 @@ internal sealed class Candidate : IDisposable
 				await Task.Delay(1500, ct);
 				if (proc.Exited) return false;
 				var t = await Trace.ViaSocksAsync(Port, 7000, ct);
-				if (t != null && (t.IsWarp || Psiphon)) { Trace = t; Took = sw.Elapsed; return true; }
+				if (t == null || !(t.IsWarp || Psiphon)) continue;
+				// نشتی: خروجی‌ای که هنوز کشور ایران نشان بدهد برای «تحریم کامل» قبول نیست
+				// (WARP عادی IP هم‌منطقهٔ کاربر می‌دهد و سایت‌های تحریمی آن را ایران می‌بینند)
+				if ((Foreign || Psiphon) && string.Equals(t.Loc, "IR", StringComparison.OrdinalIgnoreCase))
+				{
+					if (++irHits >= 3) return false;
+					continue;
+				}
+				Trace = t; Took = sw.Elapsed; return true;
 			}
 		}
 		catch (OperationCanceledException) { }
