@@ -71,6 +71,11 @@ jobs:
           }
           Get-Content aether-modes.log
           Select-String -Path aether-modes.log -Pattern '^RESULT|exited code' | ForEach-Object { $_.Line } | Tee-Object summary.log
+      - name: GUI test (real app, click Connect, screenshots)
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 8
+        run: ./tools/guitest.ps1
       - name: Package
         if: always()
         shell: pwsh
@@ -84,6 +89,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: test-logs, path: '*.log' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: gui-shots, path: shots }
 
   linux-test:
     runs-on: ubuntu-latest
