@@ -1,0 +1,100 @@
+═══════════════════════════════════════════════════════════════════
+   RahVPN v0.8.0-beta - HOTFIX #1 - بسته کامل
+═══════════════════════════════════════════════════════════════════
+
+🎯 این بسته شامل:
+  ✅ همه engine binaries (aether.exe, sing-box.exe, wintun.dll)
+  ✅ Source Code کامل با HOTFIX اصلاح شده
+  ✅ همه Documentation ها
+  ✅ NuGet Config
+  
+⚠️  فقط VPN-Engine-v8.exe را باید خودتان build کنید (2 دقیقه!)
+
+═══════════════════════════════════════════════════════════════════
+🚀 مراحل Build (خیلی ساده!)
+═══════════════════════════════════════════════════════════════════
+
+1️⃣ باز کردن در Visual Studio:
+   - فایل src\app\RahVPN.csproj را دابل کلیک کنید
+   - Visual Studio باز می‌شود
+
+2️⃣ Restore NuGet:
+   - منتظر بمانید تا Visual Studio خودش package ها را restore کند
+   - اگر نکرد: Tools → NuGet Package Manager → Restore
+
+3️⃣ Build:
+   - بالای صفحه: Configuration را روی "Release" بگذارید
+   - کلید Ctrl+Shift+B بزنید
+   - یا: Build → Rebuild Solution
+
+4️⃣ کپی فایل:
+   - بروید به: src\app\bin\Release\
+   - فایل VPN-Engine-v8.exe را کپی کنید
+   - در پوشه اصلی (همین جا) paste کنید
+
+5️⃣ اجرا:
+   - VPN-Engine-v8.exe را با Run as Administrator باز کنید
+   - Mode 4 را انتخاب کنید و Connect کنید
+   - ✅ دیگر crash نمی‌کند!
+
+═══════════════════════════════════════════════════════════════════
+📂 ساختار پوشه‌ها
+═══════════════════════════════════════════════════════════════════
+
+RahVPN-0.8.0-beta-HOTFIX1-Complete/
+  ├── engines/
+  │   ├── aether.exe          (24 MB) ✅ آماده
+  │   ├── sing-box.exe        (79 MB) ✅ آماده  
+  │   └── wintun.dll          (418 KB) ✅ آماده
+  ├── src/
+  │   └── app/
+  │       ├── Rah/
+  │       │   ├── AetherEngine.cs  ⭐ HOTFIX اعمال شده
+  │       │   └── ... (48 فایل دیگر)
+  │       └── RahVPN.csproj
+  ├── BUILD.txt               (این فایل)
+  ├── HOTFIX-INSTRUCTIONS.txt (راهنمای کامل)
+  ├── QUICKSTART.txt
+  ├── DEPLOYMENT.md
+  ├── DEBUG-LOGGING-GUIDE.md
+  ├── TESTING-CHECKLIST.md
+  ├── README-fa.md
+  └── ... (documentation دیگر)
+
+═══════════════════════════════════════════════════════════════════
+❓ سوالات متداول
+═══════════════════════════════════════════════════════════════════
+
+Q: چرا باید خودم build کنم؟
+A: چون این کار فقط روی Windows امکان‌پذیره (.NET Framework 4.8)
+
+Q: چقدر طول می‌کشه؟
+A: 1-2 دقیقه (با اینترنت برای NuGet restore)
+
+Q: Visual Studio ندارم؟
+A: Visual Studio 2022 Community (رایگان) دانلود کنید:
+   https://visualstudio.microsoft.com/downloads/
+
+Q: Build خطا می‌ده؟
+A: DEPLOYMENT.md را بخوانید، بخش عیب‌یابی
+
+Q: Mode 4 هنوز crash می‌کنه؟
+A: HOTFIX-INSTRUCTIONS.txt را بخوانید، بخش تست
+
+═══════════════════════════════════════════════════════════════════
+✅ چک‌لیست نهایی
+═══════════════════════════════════════════════════════════════════
+
+پس از build:
+  □ VPN-Engine-v8.exe در پوشه اصلی کپی شد
+  □ engines/ folder در کنار exe هست
+  □ Run as Administrator اجرا شد
+  □ Mode 4 انتخاب شد
+  □ Connect کلیک شد
+  □ ✅ بدون crash متصل شد!
+
+═══════════════════════════════════════════════════════════════════
+
+🎉 موفق باشید!
+نسخه: v0.8.0-beta + HOTFIX #1
+تاریخ: 2026-12-09

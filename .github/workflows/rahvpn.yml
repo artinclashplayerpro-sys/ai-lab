@@ -1,0 +1,70 @@
+name: RahVPN build and test
+on:
+  push:
+    branches: [rahvpn-ci]
+  workflow_dispatch:
+jobs:
+  build-test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '8.0.x' }
+      - name: Build Release
+        shell: pwsh
+        run: |
+          dotnet build src/app/RahVPN.csproj -c Release --configfile NuGet.Config 2>&1 | Tee-Object build.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item src/app/bin/Release/net48/VPN-Engine-v8.exe . -Force
+          Copy-Item src/app/bin/Release/net48/VPN-Engine-v8.exe.config . -Force
+      - name: Engine help output
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          & engines/aether.exe --help 2>&1 | Tee-Object aether-help.log
+          & engines/sing-box.exe version 2>&1 | Tee-Object singbox-version.log
+      - name: App launch smoke test (stays alive 30s)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\VPN-Engine-v8.exe -PassThru
+          Start-Sleep 30
+          $p.Refresh()
+          if ($p.HasExited) { "APP EXITED code=$($p.ExitCode)" | Tee-Object app-smoke.log; Get-WinEvent -LogName Application -MaxEvents 30 | Where-Object { $_.ProviderName -match '.NET Runtime|Application Error' } | Format-List TimeCreated,Message | Out-String | Add-Content app-smoke.log; exit 1 }
+          "APP ALIVE after 30s, window='$($p.MainWindowTitle)'" | Tee-Object app-smoke.log
+          Stop-Process -Id $p.Id -Force
+      - name: Aether modes SOCKS test
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $modes = @('gool','mim','gool-classic','masque','wireguard')
+          foreach ($m in $modes) {
+            "===== mode $m =====" | Add-Content aether-modes.log
+            $out = "aether-$m.out.log"; $err = "aether-$m.err.log"
+            $p = Start-Process -FilePath engines/aether.exe -ArgumentList "--$m --bind 127.0.0.1:10801" -PassThru -RedirectStandardOutput $out -RedirectStandardError $err -NoNewWindow
+            $ok = $false
+            for ($i=0; $i -lt 18; $i++) {
+              Start-Sleep 5
+              if ($p.HasExited) { "exited code=$($p.ExitCode)" | Add-Content aether-modes.log; break }
+              $r = & curl.exe -s -m 8 --socks5-hostname 127.0.0.1:10801 https://www.cloudflare.com/cdn-cgi/trace
+              if ($r -match 'warp=') { $r | Add-Content aether-modes.log; $ok = $true; break }
+            }
+            "RESULT $m ok=$ok" | Add-Content aether-modes.log
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            Get-Content $out,$err -ErrorAction SilentlyContinue | Select-Object -Last 25 | Add-Content aether-modes.log
+            Start-Sleep 2
+          }
+          Get-Content aether-modes.log
+      - name: Package
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory pkg -Force | Out-Null
+          Copy-Item VPN-Engine-v8.exe,VPN-Engine-v8.exe.config,README-fa.md,CHANGELOG-fa.md -Destination pkg -ErrorAction SilentlyContinue
+          Copy-Item engines -Destination pkg -Recurse
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: RahVPN-Windows-x64-build, path: pkg }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: test-logs, path: '*.log' }
