@@ -18,6 +18,7 @@ internal class EngineOrchestrator : IDisposable
 	private bool disposed;
 	private ProtocolMode currentMode;
 	private string currentDns;
+	private int socksPort = 10801;
 
 	internal EngineOrchestrator(string aetherExePath, string singBoxExePath)
 	{
@@ -77,7 +78,7 @@ internal class EngineOrchestrator : IDisposable
 			if (mode == ProtocolMode.ForeignNat64)
 			{
 				System.Diagnostics.Debug.WriteLine($"[EngineOrchestrator] Using fallback chain for ForeignNat64");
-				return await ConnectWithFallbackAsync(warpEndpoint, routing, progress, cancel);
+				return await ConnectRaceAsync(routing, progress, cancel);
 			}
 			else
 			{
@@ -304,7 +305,7 @@ internal class EngineOrchestrator : IDisposable
 	/// </summary>
 	private SingBoxConfigBuilder CreateConfigBuilder(RoutingProfileSnapshot routing)
 	{
-		SingBoxConfigBuilder builder = new SingBoxConfigBuilder("127.0.0.1", 10801);
+		SingBoxConfigBuilder builder = new SingBoxConfigBuilder("127.0.0.1", socksPort);
 
 		// اگر routing تنظیم نشده، از حالت پیش‌فرض استفاده کن
 		if (routing == null)
@@ -384,6 +385,19 @@ internal class EngineOrchestrator : IDisposable
 			throw new InvalidOperationException("سیستم قبلاً متصل شده است.");
 		}
 
+		// روش جدید (HOTFIX3): همه حالت‌ها هم‌زمان مسابقه می‌دهند؛ اولین تونل سالم برنده است
+		try
+		{
+			return await ConnectRaceAsync(routing, progress, cancel);
+		}
+		catch (Exception ex) when (!(ex is OperationCanceledException))
+		{
+			await DisconnectAsync();
+			Notice n = (ex as Notice) ?? new Notice("RAH-E2018", ex.Message);
+			onAttemptFailed?.Invoke(ConnectionMethod.ForeignNat64, n);
+			throw n;
+		}
+#pragma warning disable CS0162
 		// ترتیب پیش‌فرض اگر order ارائه نشده باشد
 		ConnectionMethod[] attemptOrder = (order != null && order.Length > 0)
 			? order
@@ -468,6 +482,100 @@ internal class EngineOrchestrator : IDisposable
 
 		// این خط نباید اجرا شود
 		throw new Notice("RAH-E2018", "همه روش‌های اتصال هوشمند شکست خوردند.");
+#pragma warning restore CS0162
+	}
+
+	/// <summary>
+	/// روش جدید: همه حالت‌های Aether را هم‌زمان روی پورت‌ها و هویت‌های جدا اجرا می‌کند.
+	/// اولین تونلی که SOCKS5 سالم بدهد برنده است، بقیه بسته می‌شوند، سپس sing-box روی همان پورت.
+	/// اگر WARP مستقیم بسته باشد، Psiphon (reverse: تونل وارپ از داخل سایفون؛ only: خود سایفون) با تأخیر وارد می‌شوند.
+	/// </summary>
+	private async Task<ConnectionResult> ConnectRaceAsync(
+		RoutingProfileSnapshot routing,
+		IProgress<string> progress,
+		CancellationToken cancel)
+	{
+		string baseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RahVPN", "id");
+		string psiphon = Path.Combine(Path.GetDirectoryName(aetherPath), "psiphon-tunnel-core.exe");
+		bool hasPsiphon = File.Exists(psiphon);
+
+		// (نام، mode، آرگومان اضافه، پورت، تأخیر شروع به ثانیه)
+		var plan = new System.Collections.Generic.List<Tuple<string, string, string, int, int>>
+		{
+			Tuple.Create("gool", "gool", "", 10811, 0),
+			Tuple.Create("masque", "masque", "", 10812, 0),
+			Tuple.Create("wg", "wg", "", 10813, 0),
+			Tuple.Create("mim", "mim", "", 10814, 3),
+			Tuple.Create("gool-classic", "gool-classic", "", 10815, 3),
+		};
+		if (hasPsiphon)
+		{
+			string pb = $"--psiphon-bin \"{psiphon}\"";
+			plan.Add(Tuple.Create("psiphon-reverse", "masque", $"--psiphon-reverse --h2 {pb}", 10816, 8));
+			plan.Add(Tuple.Create("psiphon", "masque", $"--psiphon-only {pb}", 10817, 25));
+		}
+
+		progress?.Report($"اتصال هم‌زمان با {plan.Count} روش: {string.Join("، ", plan.ConvertAll(p => p.Item1))}…");
+
+		using (var raceCts = CancellationTokenSource.CreateLinkedTokenSource(cancel))
+		{
+			var engines = new System.Collections.Generic.Dictionary<Task, AetherEngine>();
+			var errors = new System.Collections.Generic.List<string>();
+			foreach (var p in plan)
+			{
+				var e = new AetherEngine(aetherPath, null, p.Item2, "127.0.0.1", p.Item4, raceCts.Token, p.Item3, Path.Combine(baseDir, p.Item1)) { RaceName = p.Item1 };
+				int delay = p.Item5;
+				Task t = Task.Run(async () => { if (delay > 0) await Task.Delay(delay * 1000, raceCts.Token); await e.StartAsync(); }, raceCts.Token);
+				engines[t] = e;
+			}
+
+			AetherEngine winner = null;
+			var pending = new System.Collections.Generic.List<Task>(engines.Keys);
+			DateTime t0 = DateTime.UtcNow;
+			while (pending.Count > 0 && winner == null)
+			{
+				Task done = await Task.WhenAny(pending);
+				pending.Remove(done);
+				AetherEngine e = engines[done];
+				if (done.Status == TaskStatus.RanToCompletion)
+				{
+					winner = e;
+					progress?.Report($"برنده: {e.RaceName} پس از {(int)(DateTime.UtcNow - t0).TotalSeconds} ثانیه.");
+				}
+				else
+				{
+					string msg = done.Exception?.GetBaseException().Message ?? "لغو شد";
+					errors.Add($"{e.RaceName}: {msg}");
+					progress?.Report($"{e.RaceName} ناموفق ({pending.Count} روش باقی) …");
+				}
+			}
+
+			// بقیه را ببند
+			raceCts.Cancel();
+			foreach (var kv in engines)
+			{
+				if (kv.Value != winner) { try { kv.Value.Dispose(); } catch { } }
+			}
+
+			cancel.ThrowIfCancellationRequested();
+			if (winner == null)
+			{
+				throw new Notice("RAH-E2018", "هیچ‌کدام از روش‌ها وصل نشد. لاگ هر روش در %LOCALAPPDATA%\\RahVPN\\logs است.\n" + string.Join("\n", errors));
+			}
+
+			aether = winner;
+			socksPort = winner.BindPort;
+		}
+
+		string configPath = Path.Combine(Path.GetTempPath(), $"rahvpn-singbox-{Guid.NewGuid():N}.json");
+		singBox = new SingBoxEngine(singBoxPath, configPath, "RahVPN", cancel);
+		singBox.GenerateConfig(CreateConfigBuilder(routing));
+		await singBox.StartAsync();
+		progress?.Report($"اتصال برقرار شد ({aether.RaceName}).");
+
+		currentMode = ProtocolMode.ForeignNat64;
+		currentDns = "198.18.0.2";
+		return new ConnectionResult { Success = true, Mode = ProtocolMode.ForeignNat64, ActiveDns = currentDns, IsForeign = true, Generation = 0 };
 	}
 
 	/// <summary>

@@ -16,6 +16,8 @@ internal class AetherEngine : EngineBase
 	private readonly string mode;
 	private readonly string bindAddress;
 	private readonly int bindPort;
+	private readonly string extraArgs;
+	private readonly string idDir;
 
 	/// <summary>
 	/// ایجاد Aether engine با پیکربندی مشخص
@@ -32,9 +34,13 @@ internal class AetherEngine : EngineBase
 		string mode,
 		string bindHost = "127.0.0.1",
 		int bindPort = 10801,
-		CancellationToken cancellationToken = default)
+		CancellationToken cancellationToken = default,
+		string extraArgs = null,
+		string idDir = null)
 		: base(aetherExePath, cancellationToken)
 	{
+		this.extraArgs = extraArgs ?? "";
+		this.idDir = idDir;
 		if (string.IsNullOrEmpty(mode))
 		{
 			throw new ArgumentException("Mode نمی‌تواند خالی باشد.", nameof(mode));
@@ -53,14 +59,22 @@ internal class AetherEngine : EngineBase
 	private const string CommonArgs = "--scan turbo -4 --quick-reconnect --fragment";
 
 	// اسکن + تونل دو لایه در شبکه سخت ممکن است چند دقیقه طول بکشد (در تست CI تا ~۳ دقیقه)
-	protected override string LogTag => $"aether-{mode}";
+	protected override string LogTag => $"aether-{(string.IsNullOrEmpty(RaceName) ? mode : RaceName)}";
+
+	/// <summary>نام نمایشی در مسابقه موازی (مثلاً psiphon-reverse)</summary>
+	internal string RaceName { get; set; }
+
+	internal int BindPort => bindPort;
+	internal string Mode => mode;
 
 	protected override int StartupTimeoutMs => 120_000;
 
 	protected override bool IsReadyFromLogs()
 	{
 		string logs = GetCombinedLogs();
-		return logs.Contains($"socks5 server listening on {bindAddress}:{bindPort}");
+		if (logs.Contains($"socks5 server listening on {bindAddress}:{bindPort}")) return true;
+		// psiphon-only و نسخه‌های دیگر ممکن است متن متفاوتی بنویسند
+		return logs.IndexOf("listening", StringComparison.OrdinalIgnoreCase) >= 0 && logs.Contains($"{bindAddress}:{bindPort}");
 	}
 
 	protected override string GetArguments()
@@ -109,6 +123,12 @@ internal class AetherEngine : EngineBase
 				break;
 		}
 		
+		if (!string.IsNullOrEmpty(idDir))
+		{
+			Directory.CreateDirectory(idDir);
+			args += $" --config \"{Path.Combine(idDir, "aether.toml")}\" --masque-config \"{Path.Combine(idDir, "aether-masque.toml")}\"";
+		}
+		if (!string.IsNullOrEmpty(extraArgs)) args += " " + extraArgs;
 		System.Diagnostics.Debug.WriteLine($"[AetherEngine] Generated arguments: {args}");
 		return args;
 	}

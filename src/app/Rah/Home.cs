@@ -358,7 +358,7 @@ internal sealed class Home : Form
 		remoteControl = new RemoteControlService(config, http);
 		telemetry = new WorkerTelemetryClient(config, errorStore, http);
 		engineOrchestrator = new EngineOrchestrator(config.AetherEnginePath, config.SingBoxEnginePath);
-		((Control)this).Text = "راه | Standalone Engine — 0.8.0-beta";
+		((Control)this).Text = "راه | Standalone Engine — 0.8.0-beta HOTFIX3";
 		((Control)this).Font = new Font("Segoe UI", 9.75f);
 		((ContainerControl)this).AutoScaleMode = (AutoScaleMode)2;
 		((Control)this).RightToLeft = (RightToLeft)1;
@@ -394,7 +394,7 @@ internal sealed class Home : Form
 		val2.ColumnStyles.Add(new ColumnStyle((SizeType)0));
 		val2.Controls.Add((Control)new Label
 		{
-			Text = "راه  |  Standalone Engine  •  0.8.0-beta",
+			Text = "راه  |  Standalone Engine  •  0.8.0-beta HOTFIX3",
 			Dock = (DockStyle)5,
 			Font = new Font(((Control)this).Font.FontFamily, 14.5f, (FontStyle)1),
 			TextAlign = (ContentAlignment)64

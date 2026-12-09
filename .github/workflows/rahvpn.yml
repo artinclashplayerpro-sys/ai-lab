@@ -11,6 +11,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '8.0.x' }
+      - name: Fetch Psiphon core (official binary)
+        shell: pwsh
+        run: Invoke-WebRequest https://raw.githubusercontent.com/Psiphon-Labs/psiphon-tunnel-core-binaries/master/windows/psiphon-tunnel-core-i686.exe -OutFile engines/psiphon-tunnel-core.exe
       - name: Build Release
         shell: pwsh
         run: |
