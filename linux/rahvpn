@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# RahVPN for Linux — 0.8.0-beta-HOTFIX2.2 (CLI)
+# RahVPN for Linux / macOS — 0.10.5 (CLI)
 # Aether v2.4.0 (SOCKS5) + sing-box 1.14.7 (TUN, optional, needs root)
 set -u
 
-VERSION="0.8.0-beta-HOTFIX2.3-linux"
-HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+VERSION="0.10.5"
+OS="$(uname -s)"   # Linux | Darwin
+self_path() { readlink -f "$0" 2>/dev/null || { cd "$(dirname "$0")" && echo "$(pwd -P)/$(basename "$0")"; }; }
+HERE="$(cd "$(dirname "$(self_path)")" && pwd)"
 ENG="$HERE/engines"
 AETHER="$ENG/aether"
 SINGBOX="$ENG/sing-box"
@@ -13,7 +15,7 @@ BIND_PORT="${RAH_PORT:-10801}"
 COMMON_ARGS="--scan turbo -4 --quick-reconnect --fragment"
 TIMEOUT="${RAH_TIMEOUT:-120}"
 
-if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then USER_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)"; else USER_HOME="$HOME"; fi
+if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then if command -v getent >/dev/null 2>&1; then USER_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)"; else USER_HOME="$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"; fi; [ -n "$USER_HOME" ] || USER_HOME="$HOME"; else USER_HOME="$HOME"; fi
 CONF_DIR="${RAH_CONF_DIR:-$USER_HOME/.config/rahvpn}"
 STATE_DIR="${RAH_STATE_DIR:-$USER_HOME/.local/state/rahvpn}"
 LOG_DIR="$STATE_DIR/logs"
@@ -105,6 +107,8 @@ start_aether() { # $1 mode, $2 peer
 }
 
 write_singbox_config() { # $1 path
+local tunopts='"interface_name": "rahvpn0", "address": ["172.19.0.1/30"], "mtu": 1400, "auto_route": true, "strict_route": true'
+[ "$OS" = Darwin ] && tunopts='"address": ["172.19.0.1/30"], "mtu": 1400, "auto_route": true'
 cat > "$1" <<EOF
 {
   "log": { "level": "info", "timestamp": true },
@@ -119,8 +123,7 @@ cat > "$1" <<EOF
     "strategy": "ipv4_only"
   },
   "inbounds": [
-    { "type": "tun", "tag": "tun-in", "interface_name": "rahvpn0", "address": ["172.19.0.1/30"], "mtu": 1400,
-      "auto_route": true, "strict_route": true, "stack": "system" }
+    { "type": "tun", "tag": "tun-in", $tunopts, "stack": "system" }
   ],
   "outbounds": [
     { "type": "socks", "tag": "proxy", "server": "$BIND_HOST", "server_port": $BIND_PORT },
@@ -143,6 +146,11 @@ cat > "$1" <<EOF
 EOF
 }
 
+tun_up() { # Linux: named link; macOS: sing-box picks utunN and installs default routes on it
+  if [ "$OS" = Darwin ]; then route -n get 1.1.1.1 2>/dev/null | grep -q 'interface: utun'; else ip link show rahvpn0 >/dev/null 2>&1; fi
+}
+tun_name() { if [ "$OS" = Darwin ]; then route -n get 1.1.1.1 2>/dev/null | awk '/interface:/{print $2}'; else echo rahvpn0; fi; }
+
 start_singbox() {
   if [ "$(id -u)" != 0 ]; then err "حالت --tun نیاز به sudo دارد: sudo $0 connect --tun"; return 1; fi
   local cfg="$RUN_DIR/singbox.json" log="$LOG_DIR/sing-box-$(date +%Y%m%d-%H%M%S).log"
@@ -154,8 +162,8 @@ start_singbox() {
   for _ in $(seq 1 15); do
     sleep 1
     if ! pid_alive "$RUN_DIR/singbox.pid"; then err "[RAH-E2016] sing-box متوقف شد. لاگ: $log"; tail -n 12 "$log" >&2; return 1; fi
-    if ip link show rahvpn0 >/dev/null 2>&1 && curl -s -m 6 https://www.cloudflare.com/cdn-cgi/trace | grep -q '^warp=on'; then
-      say "✓ TUN فعال شد (rahvpn0) — کل سیستم از تونل"; return 0
+    if tun_up && curl -s -m 6 https://www.cloudflare.com/cdn-cgi/trace | grep -q '^warp=on'; then
+      say "✓ TUN فعال شد ($(tun_name)) — کل سیستم از تونل"; return 0
     fi
   done
   err "[RAH-E2015] TUN در ۱۵ ثانیه آماده نشد. لاگ: $log"; tail -n 12 "$log" >&2
@@ -214,7 +222,7 @@ cmd_test() {
 cmd_logs() { say "پوشه لاگ: $LOG_DIR"; ls -1t "$LOG_DIR" | head -5; }
 
 case "${1:-}" in
-  connect) shift; cmd_connect "$@" ;;
+  connect) shift; cmd_connect ${1+"$@"} ;;
   disconnect|stop) cmd_disconnect ;;
   status) cmd_status ;;
   test) cmd_test ;;
