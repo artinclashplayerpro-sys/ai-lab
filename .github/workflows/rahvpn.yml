@@ -436,8 +436,11 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq gcc-multilib g++-multilib cmake ninja-build golang-go
           rustup target add i686-unknown-linux-gnu
-      - name: Build aether i686-unknown-linux-gnu
+      - name: Build aether i686-unknown-linux-gnu (SSE2 baseline, Pentium 4+, as BoringSSL x86 asm requires)
         working-directory: aether-src/aether
+        env:
+          CFLAGS_i686_unknown_linux_gnu: -msse2
+          CXXFLAGS_i686_unknown_linux_gnu: -msse2
         run: cargo build --release --features tor --target i686-unknown-linux-gnu
       - name: Engines
         run: |
