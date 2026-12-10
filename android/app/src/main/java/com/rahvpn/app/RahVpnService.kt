@@ -26,6 +26,7 @@ class RahVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     private var active: Candidate? = null
     private var hevRunning = false
+    private var proxy: SplitProxy? = null
     @Volatile private var gen = 0   // هر اتصال/قطع یک نسل جدید؛ کارهای نسل قبلی لغو می‌شوند
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -51,6 +52,7 @@ class RahVpnService : VpnService() {
         val w = Candidate.race(this, mode, region, { State.log(it) }, cancelled)
         if (cancelled()) { w?.dispose(); return }
         if (w == null) { fail(my, "هیچ روشی وصل نشد. لاگ‌ها: ${File(filesDir, "logs").path}"); return }
+        val split = Split.load(this)
         synchronized(this) {
             if (cancelled()) { w.dispose(); return }
             active = w
@@ -60,20 +62,25 @@ class RahVpnService : VpnService() {
                     .setSession(getString(R.string.app_name)).setMtu(1500).setBlocking(false)
                     .addAddress("172.19.0.1", 30).addAddress("fdfe:dcba:9876::1", 126)
                     .addRoute("0.0.0.0", 0).addRoute("::", 0)   // IPv6 هم وارد تونل می‌شود تا IP ایرانی نشت نکند
-                    .addDnsServer("1.1.1.1")
-                    .addDisallowedApplication(packageName)
                     .setConfigureIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+                val domainSplit = applySplit(b, split)
+                // با جداسازی سایت‌ها، DNS به MapDNS داخل hev می‌رود تا نام دامنه به پراکسی جلویی برسد
+                b.addDnsServer(if (domainSplit) Split.MAPDNS_ADDR else "1.1.1.1")
                 val fd = b.establish() ?: throw Exception("مجوز VPN داده نشده")
                 tun = fd
+                var socksPort = w.port
+                if (domainSplit) { val p = SplitProxy(w.port, split).start(); proxy = p; socksPort = p.port }
                 val cfg = File(cacheDir, "hev.yml")
-                cfg.writeText("tunnel:\n  mtu: 1500\nsocks5:\n  port: ${w.port}\n  address: 127.0.0.1\n  udp: 'udp'\nmisc:\n  task-stack-size: 81920\n  log-level: warn\n")
-                TProxyService.TProxyStartService(cfg.path, fd.fd)
+                cfg.writeText("tunnel:\n  mtu: 1500\nsocks5:\n  port: $socksPort\n  address: 127.0.0.1\n  udp: 'udp'\n" +
+                    (if (domainSplit) Split.hevMapDns() else "") + "misc:\n  task-stack-size: 81920\n  log-level: warn\n")
+                if (!TProxyService.TProxyStartService(cfg.path, fd.fd)) throw Exception("hev-socks5-tunnel اجرا نشد")
                 hevRunning = true
+                android.util.Log.i("RahVPN", "RAH_SPLIT_ACTIVE active=${split.active} only=${split.only} apps=${split.apps.size} domains=${split.domains.size} domainProxy=$domainSplit socks=$socksPort")
             } catch (e: Exception) { fail(my, "تونل ساخته نشد: ${e.message}"); return }
         }
         // تا وقتی ترافیک واقعاً از تونل نرود «متصل» اعلام نمی‌شود (جلوگیری از نشتی)
         State.log("بررسی عبور ترافیک از تونل…")
-        val t = verifyTunnel(w, my)
+        val t = verifyTunnel(w, my, split)
         if (my != gen) return
         if (t == null) { fail(my, "ترافیک از تونل عبور نکرد"); return }
         State.socksPort = w.port
@@ -94,7 +101,10 @@ class RahVpnService : VpnService() {
      * برنامه خودش از VPN مستثناست (تا aether حلقه نزند)، پس اگر اندروید اجازهٔ bind به شبکهٔ VPN ندهد (EPERM)،
      * بالا بودن شبکهٔ VPN + hev و یک trace تازه از همان SOCKSی که hev به آن وصل است ملاک است.
      */
-    private fun verifyTunnel(w: Candidate, my: Int): Trace? {
+    private fun verifyTunnel(w: Candidate, my: Int, split: SplitConfig): Trace? {
+        // در حالت «فقط موارد انتخاب‌شده» (یا اگر خود cloudflare.com مستقیم باشد) trace از شبکهٔ VPN ممکن است عمداً مستقیم برود؛
+        // پس فقط مسیر SOCKS موتور (همانی که hev/پراکسی جلویی به آن وصل است) ملاک است.
+        val netTrace = !split.active || (!split.only && !split.matches("www.cloudflare.com"))
         val cm = getSystemService(ConnectivityManager::class.java)
         val end = System.currentTimeMillis() + if (w.psiphon) 60_000 else 25_000   // Psiphon بعد از عوض شدن مسیرها دوباره وصل می‌شود
         var last: Trace? = null
@@ -102,14 +112,19 @@ class RahVpnService : VpnService() {
             @Suppress("DEPRECATION")
             val vpn = cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
             var how = ""; var t: Trace? = null
-            if (vpn != null) {
+            if (vpn != null && netTrace) {
                 t = try {
                     val c = vpn.openConnection(URL("http://www.cloudflare.com/cdn-cgi/trace")) as HttpURLConnection
                     c.connectTimeout = 8000; c.readTimeout = 8000
                     try { Trace.parse(c.inputStream.bufferedReader().readText()) } finally { c.disconnect() }
                 } catch (e: Exception) { android.util.Log.i("RahVPN", "vpn-network trace: $e"); null }
                 if (t != null) how = "direct trace via VPN network"
-                else if (hevRunning && !w.exited) { t = Trace.viaSocks(w.port, 8000); if (t != null) how = "VPN up + hev running + SOCKS trace (app excluded from VPN)" }
+            }
+            if (t == null && (vpn != null || !netTrace) && hevRunning && !w.exited) {
+                // با پراکسی جلویی (حالت bypass) trace از همان پراکسی می‌گذرد تا مسیر hev → پراکسی → موتور هم سنجیده شود
+                val px = proxy; val viaProxy = px != null && netTrace
+                t = Trace.viaSocks(if (viaProxy) px!!.port else w.port, 8000)
+                if (t != null) how = "VPN up + hev running + SOCKS trace" + (if (viaProxy) " via split proxy" else "") + " (app excluded from VPN)"
             }
             last = t
             if (t != null && (t.ip == w.trace?.ip || (!w.psiphon && t.isWarp)) && !(w.foreign && t.loc.equals("IR", true))) {
@@ -121,6 +136,29 @@ class RahVpnService : VpnService() {
         }
         State.log("خروجی آخر: ${last?.ip} ${last?.loc}/${last?.colo} warp=${last?.warp}، IP برنده ${w.trace?.ip}")
         return null
+    }
+
+    /**
+     * جداسازی برنامه‌ها روی Builder. خود برنامه (و پروسه‌های موتور با همان UID) همیشه بیرون از تونل می‌ماند تا موتور حلقه نزند:
+     *  - bypass: addDisallowedApplication(خودم + انتخاب‌شده‌ها)
+     *  - only: addAllowedApplication(انتخاب‌شده‌ها) — خودم در فهرست نیست پس خودکار بیرون است.
+     * خروجی: آیا جداسازی سایت‌ها (MapDNS + SplitProxy) لازم است.
+     */
+    private fun applySplit(b: Builder, s: SplitConfig): Boolean {
+        if (!s.active) { b.addDisallowedApplication(packageName); return false }
+        var allowed = 0
+        if (s.only && s.apps.isNotEmpty()) {
+            for (p in s.apps) if (p != packageName) try { b.addAllowedApplication(p); allowed++ } catch (e: Exception) { State.log("جداسازی: برنامهٔ $p نصب نیست؛ رد شد") }
+        }
+        if (allowed == 0) {
+            b.addDisallowedApplication(packageName)
+            if (!s.only) for (p in s.apps) if (p != packageName) try { b.addDisallowedApplication(p) } catch (e: Exception) { State.log("جداسازی: برنامهٔ $p نصب نیست؛ رد شد") }
+        }
+        // در حالت only با برنامهٔ انتخاب‌شده، فقط ترافیک همان برنامه‌ها وارد VPN می‌شود و فهرست سایت‌ها روی اندروید اعمال نمی‌شود
+        val dom = s.domains.isNotEmpty() && allowed == 0
+        State.log("جداسازی تونل: " + (if (s.only) "فقط موارد انتخاب‌شده از تونل" else "موارد انتخاب‌شده مستقیم") +
+            " • ${s.apps.size} برنامه • ${if (dom) s.domains.size else 0} سایت" + if (s.only && allowed > 0 && s.domains.isNotEmpty()) " (سایت‌ها در این حالت با برنامهٔ انتخاب‌شده اعمال نمی‌شوند)" else "")
+        return dom
     }
 
     private fun fail(my: Int, msg: String) {
@@ -135,6 +173,7 @@ class RahVpnService : VpnService() {
         gen++
         State.socksPort = null
         if (hevRunning) { try { TProxyService.TProxyStopService() } catch (_: Throwable) { }; hevRunning = false }
+        proxy?.close(); proxy = null
         try { tun?.close() } catch (_: Exception) { }
         tun = null
         active?.dispose(); active = null

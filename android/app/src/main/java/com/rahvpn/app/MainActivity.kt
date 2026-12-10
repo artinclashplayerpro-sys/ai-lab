@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var badge: TextView; private lateinit var banner: TextView; private lateinit var power: PowerButton
     private lateinit var method: TextView; private lateinit var info: TextView; private lateinit var mode: Spinner
     private lateinit var region: Spinner; private lateinit var v6warn: TextView
+    private lateinit var gear: TextView; private lateinit var splitLine: TextView
     private lateinit var logView: TextView; private lateinit var logScroll: ScrollView
     private var bannerUrl: String? = null
     private val refresh: () -> Unit = { render() }
@@ -67,6 +68,10 @@ class MainActivity : Activity() {
         titles.addView(tv("راه", 30f, FG, true)); titles.addView(tv("v$VERSION", 12f, DIM))
         head.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         badge = tv("● قطع", 15f, RED, true); head.addView(badge)
+        gear = tv("⚙", 26f, DIM).apply {
+            contentDescription = "settings"; setPadding(dp(14), dp(4), dp(2), dp(4)); setOnClickListener { showMenu() }
+        }
+        head.addView(gear)
         root.addView(head)
 
         banner = tv("", 13f, AMBER, true).apply { gravity = Gravity.CENTER; visibility = View.GONE; setPadding(0, dp(6), 0, dp(6)) }
@@ -102,6 +107,8 @@ class MainActivity : Activity() {
         panel.addView(mode, LinearLayout.LayoutParams(-1, -2))
         panel.addView(region, LinearLayout.LayoutParams(-1, -2))
         panel.addView(v6warn, LinearLayout.LayoutParams(-1, -2))
+        splitLine = tv("", 12f, BLUE).apply { visibility = View.GONE; textDirection = View.TEXT_DIRECTION_RTL; setPadding(0, dp(4), 0, 0); setOnClickListener { openSplit() } }
+        panel.addView(splitLine, LinearLayout.LayoutParams(-1, -2))
         root.addView(panel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
         logView = tv("", 11f, DIM).apply { setPadding(dp(10), dp(8), dp(10), dp(8)); textDirection = View.TEXT_DIRECTION_ANY_RTL }
@@ -121,9 +128,13 @@ class MainActivity : Activity() {
     private fun spinner(items: Array<String>) = Spinner(this).apply {
         setPopupBackgroundDrawable(ColorDrawable(CARD))
         adapter = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_spinner_item, items) {
-            override fun getView(p: Int, v: View?, g: ViewGroup) = (super.getView(p, v, g) as TextView).apply { setTextColor(FG); textSize = 15f; textDirection = View.TEXT_DIRECTION_RTL }
+            // متن بلند (مثل «خودکار (اولویت با خروجی غیرایرانی)») تا دو خط شکسته می‌شود و بریده نمی‌شود
+            override fun getView(p: Int, v: View?, g: ViewGroup) = (super.getView(p, v, g) as TextView).apply {
+                setTextColor(FG); textSize = 14f; textDirection = View.TEXT_DIRECTION_RTL
+                isSingleLine = false; maxLines = 2; ellipsize = null; setHorizontallyScrolling(false) }
             override fun getDropDownView(p: Int, v: View?, g: ViewGroup) = (super.getDropDownView(p, v, g) as TextView).apply {
-                setTextColor(FG); textSize = 15f; setPadding(dp(14), dp(12), dp(14), dp(12)); textDirection = View.TEXT_DIRECTION_RTL }
+                setTextColor(FG); textSize = 15f; setPadding(dp(14), dp(12), dp(14), dp(12)); textDirection = View.TEXT_DIRECTION_RTL
+                isSingleLine = false; maxLines = 2; ellipsize = null; setHorizontallyScrolling(false) }
         }
     }
 
@@ -146,6 +157,9 @@ class MainActivity : Activity() {
             val idx = REGIONS.indexOfFirst { it.first == code }.coerceAtLeast(0)
             region.setSelection(idx); App.prefs(this).edit().putString("psiphonRegion", REGIONS[idx].first).commit()
         }
+        // برای اسکرین‌شات خودکار: --ez open_split true [--es tab sites] | --ez show_menu true
+        if (i.getBooleanExtra("open_split", false)) { i.removeExtra("open_split"); openSplit(i.getStringExtra("tab")) }
+        if (i.getBooleanExtra("show_menu", false)) { i.removeExtra("show_menu"); gear.post { showMenu() } }
         if (i.getBooleanExtra("disconnect", false)) { i.removeExtra("disconnect"); RahVpnService.stop(this) }
         if (i.getBooleanExtra("autoconnect", false) && State.status == State.S.Off) { i.removeExtra("autoconnect"); connect() }
     }
@@ -168,6 +182,21 @@ class MainActivity : Activity() {
         else if (req == 1) State.log("مجوز VPN داده نشد")
     }
 
+    /** منوی تنظیمات (⚙) */
+    private fun showMenu() {
+        val m = android.widget.PopupMenu(this, gear)
+        m.menu.add(0, 1, 0, "جداسازی تونل (برنامه‌ها و سایت‌ها)")
+        m.setOnMenuItemClickListener { if (it.itemId == 1) openSplit(); true }
+        m.show()
+    }
+    private fun openSplit(tab: String? = null) = startActivity(Intent(this, SplitActivity::class.java).putExtra("tab", tab ?: "apps"))
+
+    private fun renderSplit() {
+        val s = Split.load(this)
+        splitLine.visibility = if (s.active) View.VISIBLE else View.GONE
+        if (s.active) splitLine.text = "جداسازی تونل: ${s.apps.size} برنامه، ${s.domains.size} سایت — " + if (s.only) "فقط این‌ها از تونل" else "این‌ها مستقیم"
+    }
+
     private fun open(u: String) { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (_: Exception) { } }
 
     private fun render() {
@@ -179,6 +208,7 @@ class MainActivity : Activity() {
         method.text = if (State.status == State.S.On) State.title else ""
         info.text = State.info
         mode.isEnabled = State.status == State.S.Off; region.isEnabled = mode.isEnabled
+        renderSplit()
         logView.text = synchronized(State.logs) { State.logs.joinToString("\n") }
         logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
         renderRemote()

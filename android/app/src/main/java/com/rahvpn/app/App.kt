@@ -12,7 +12,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-const val VERSION = "0.10.3"
+const val VERSION = "0.10.5"
 const val TELEGRAM = "https://t.me/rahvpnconnect"
 
 /** وضعیت مشترک بین سرویس VPN و صفحه (یک پروسه). */

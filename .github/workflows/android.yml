@@ -26,12 +26,12 @@ jobs:
           fetch arm64  arm64-v8a   02f1a1d673cf2f3e5592c90ce7ef4d6f03e218d41a333bdd175e0da92ce2073c
           fetch armv7  armeabi-v7a 13a170d175eab5a64d69c6fa3c174430754f01171d616a00eba0b3598315da1d
           fetch x86_64 x86_64      b8d18baf6b1efe120d04109f819d08ca822c1fafeb3d61297b0e035cf095ae07
-      - name: Build hev-socks5-tunnel 2.9.3 (ndk-build, JNI)
+      - name: Build hev-socks5-tunnel 2.20.0 (ndk-build, JNI; MapDNS for per-site split tunnel)
         run: |
           set -e
           mkdir -p /tmp/hev && cd /tmp/hev
-          git clone --depth 1 --branch 2.9.3 --recursive --shallow-submodules https://github.com/heiher/hev-socks5-tunnel jni
-          # hev 2.9.3's lwip does not build with NDK r30 (errno.h macro clash): pin NDK r27
+          git clone --depth 1 --branch 2.20.0 --recursive --shallow-submodules https://github.com/heiher/hev-socks5-tunnel jni
+          # hev's lwip does not build with NDK r30 (errno.h macro clash, seen with 2.9.3): pin NDK r27
           NDK=$(ls -d $ANDROID_HOME/ndk/27.* 2>/dev/null | sort -V | tail -1)
           if [ -z "$NDK" ]; then yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;27.2.12479018" >/dev/null; NDK=$ANDROID_HOME/ndk/27.2.12479018; fi
           echo "NDK=$NDK"
