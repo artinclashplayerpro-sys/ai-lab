@@ -32,7 +32,8 @@
   <b>🎮 دسته</b> چپ: حرکت · راست: دوربین · A: پرش · B/RT: پرتاب · LT: برق (+لرزش)<br>
   <b>📱 موبایل</b> جوی‌استیک چپ + دکمه‌ها راست · کشیدن روی صحنه: دوربین<br>
   آب زیرِ برق گرم می‌شود (قرمز) — همان ماتریس برهم‌کنش سند فنی<br>
-  🌗 چرخهٔ شبانه‌روز ۱۲۰ ثانیه — شاخص‌های سیستمی (آب/برق/حرارت) سمت چپ
+  🌗 چرخهٔ شبانه‌روز ۱۲۰ ثانیه — شاخص‌های سیستمی (آب/برق/حرارت) سمت چپ<br>
+  ⛈ طوفان: برقِ آسمان خودش به آب می‌زند و باران، شبکهٔ آب را پر می‌کند
 </div>
 <div id="msg"></div>
 <div id="touchUI" style="display:none">
@@ -173,6 +174,7 @@ const DAY_LEN = 120;
 const SKY = { day:new THREE.Color(0x4c7dbb), night:new THREE.Color(0x070d1a),
               dawn:new THREE.Color(0xc27447) };
 const SUN = { base:new THREE.Color(0xfff2d8), warm:new THREE.Color(0xff9a5a) };
+const FLASH = new THREE.Color(0xdfe8ff);
 function updateSky(nowMs){
   const dayT = (nowMs/1000/DAY_LEN) % 1;
   const ang = dayT * Math.PI*2, elev = Math.sin(ang);
@@ -236,6 +238,13 @@ const voxelMat = new THREE.MeshLambertMaterial({transparent:true, opacity:0.85})
 const voxMesh = new THREE.InstancedMesh(voxelGeo, voxelMat, 8192);
 voxMesh.count = 0; scene.add(voxMesh);
 const dummy = new THREE.Object3D(), vcol = new THREE.Color();
+
+/* rain streaks (cosmetic only — the systemic water lives in tickWeather) */
+const dropGeo = new THREE.BoxGeometry(0.06, 0.8, 0.06);
+const dropMat = new THREE.MeshBasicMaterial({ color:0x9fc8ff, transparent:true, opacity:0.38 });
+const dropMesh = new THREE.InstancedMesh(dropGeo, dropMat, 512);
+dropMesh.count = 0; scene.add(dropMesh);
+const drops = [];
 
 /* ============================================================
    Pillar 3.2 — fixed-timestep Verlet + CCD (sim/fixed_loop.hpp)
@@ -341,7 +350,43 @@ function flowWater(){                                   // cellular settle (elem
     }
 }
 
+/* ============================================================
+   Weather — deterministic 20 s slots over element ticks (10 Hz × 200).
+   0 = clear · 1 = rain (mass input) · 2 = storm (rain + sky bolts)
+   ============================================================ */
+const slotHash = (s, k) => {
+  let h = (0xC0FFEE ^ Math.imul(s, 0x85EBCA6B) ^ Math.imul(k, 0xC2B2AE35)) >>> 0;
+  h ^= h >>> 13; h = Math.imul(h, 0x27D4EB2F) >>> 0; h ^= h >>> 16;
+  return h >>> 0;
+};
+let elTicks=0, wMode=0, flashT=0, dropSerial=0;
+function tickWeather(){
+  const slot=Math.floor(elTicks/200);
+  const r=slotHash(slot,1)/4294967296;
+  wMode = r<0.12 ? 2 : r<0.40 ? 1 : 0;                 // 12% storm · 28% rain
+  if (!wMode) return;
+  const nDrop = wMode===1 ? 6 : 14;
+  for (let k=0;k<nDrop;k++){
+    const h=slotHash(elTicks,17+k);
+    const gx=h%GRID.n, gz=(h>>>8)%GRID.n;
+    for (let y=GRID.h-1;y>=0;y--){                     // land on the surface
+      const i=vidx(gx,y,gz);
+      if (solid[i]) break;
+      if (water[i]<0.99){ water[i]+=Math.min(0.12,0.99-water[i]); break; }
+    }
+  }
+  if (wMode===2 && slotHash(elTicks,101)/4294967296<0.12){
+    const h=slotHash(elTicks,211);
+    const gx=h%GRID.n, gz=(h>>>8)%GRID.n;
+    for (let y=GRID.h-1;y>=0;y--){                     // bolt hits water only
+      const i=vidx(gx,y,gz);
+      if (water[i]>0.05){ publishElectrified(gx,y,gz,12); flashT=0.18; rumble(70,0.8,1.0); break; }
+    }
+  }
+}
+
 function tickElements() {                                // 10 Hz, ordered
+  elTicks++;
   evIdx^=1;                                              // buffer swap
   electrifyBFS();
   for (let i=0;i<NV;i++) if (charge[i]>0) temp[i]=Math.min(temp[i]+charge[i]*ELE.chargeHeat, ELE.maxTemp);
@@ -355,6 +400,7 @@ function tickElements() {                                // 10 Hz, ordered
   }
   temp.set(tempNext);    // Jacobi commit (double-buffer semantics, JS-tuned)
   flowWater();           // cellular water flow (the world is alive)
+  tickWeather();         // deterministic rain + sky bolts (weather feeds the grid)
   for (let i=0;i<NV;i++) if (charge[i]>0){ charge[i]*=ELE.chargeDecay; if(charge[i]<ELE.minCharge)charge[i]=0; }
   eventsBuf[evIdx^1].length=0;                           // clear drained
 }
@@ -560,7 +606,7 @@ function updateSys(frameDt, dayT){
   const hour=(6+dayT*24)%24, hh=Math.floor(hour), mm=Math.floor((hour-hh)*60);
   const elev=Math.sin(dayT*Math.PI*2);
   const phase = elev>0.12 ? 'روز' : elev<-0.12 ? 'شب' : (Math.cos(dayT*Math.PI*2)>0 ? 'سپیده‌دم' : 'غروب');
-  sys.innerHTML = `🕐 <b>${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}</b> — ${phase}<br>`
+  sys.innerHTML = `🕐 <b>${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}</b> — ${phase} · ☔ ${['صاف','باران','طوفان'][wMode]}<br>`
     + `💧 جرم آب: ${wmass.toFixed(1)}<br>⚡ وکسل برق‌گرفته: ${zap}<br>`
     + `🌡 بیشینهٔ دما: ${Math.round(tmax)}°`;
 }
@@ -603,6 +649,33 @@ function frame(now){
   elAcc+=frameDt; while(elAcc>=0.1){ tickElements(); elAcc-=0.1; }
   miniAcc+=frameDt; if (miniAcc>=0.1){ drawMinimap(); miniAcc=0; }
   const dayT=updateSky(now); updateSys(frameDt, dayT);   // atmosphere + systemic HUD
+  if (flashT>0){                                         // storm flash → sky pop
+    flashT=Math.max(0,flashT-frameDt);
+    scene.background.lerp(FLASH, (flashT/0.18)*0.55);
+    scene.fog.color.copy(scene.background);
+    hemi.intensity += 2.5*(flashT/0.18);
+  }
+
+  /* rain streaks around the player */
+  const rainTarget = wMode===1 ? 90 : wMode===2 ? 190 : 0;
+  while (drops.length < Math.min(rainTarget, dropMesh.instanceMatrix.count)) {
+    const h=slotHash(dropSerial++,57);
+    drops.push({ x:player.x+(h%440-220)/10, y:player.y+18+((h>>>9)%120)/10,
+                 z:player.z+((h>>>20)%440-220)/10 });
+  }
+  if (!rainTarget) drops.length=0;
+  let dn=0;
+  for (const d of drops) {
+    d.y -= 22*frameDt; if (wMode===2) d.x += 5*frameDt;   // storm wind drift
+    if (d.y < groundH(d.x,d.z)) {                         // recycle above the player
+      const h=slotHash(dropSerial++,57);
+      d.x=player.x+(h%440-220)/10; d.z=player.z+((h>>>20)%440-220)/10;
+      d.y=player.y+18+((h>>>9)%120)/10;
+    }
+    dummy.position.set(d.x,d.y,d.z); dummy.scale.set(1,1,1);
+    dummy.updateMatrix(); dropMesh.setMatrixAt(dn++,dummy.matrix);
+  }
+  dropMesh.count=dn; dropMesh.instanceMatrix.needsUpdate=true;
 
   /* camera */
   const cx=player.x - Math.sin(camYaw)*camDist*Math.cos(camPitch);
