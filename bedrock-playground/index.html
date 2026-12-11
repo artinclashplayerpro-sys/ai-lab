@@ -28,9 +28,28 @@
   آب زیرِ برق گرم می‌شود (قرمز) — همان ماتریس برهم‌کنش سند فنی
 </div>
 <div id="msg"></div>
+<div id="err" style="display:none;position:fixed;left:10px;right:10px;bottom:10px;background:#5b1620;color:#ffd7d7;padding:12px;border-radius:10px;font-size:13px;direction:rtl;z-index:99"></div>
+<script>
+window.addEventListener('error', function(e){
+  var d = document.getElementById('err');
+  d.style.display = 'block';
+  d.textContent = '⚠ خطا در بارگذاری موتور: ' + (e.message || 'نامشخص') + ' — اتصال اینترنت (دسترسی به CDN) را بررسی کنید';
+});
+</script>
 
 <script type="module">
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+let THREE;
+try {
+  THREE = await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
+} catch (e1) {
+  try {
+    THREE = await import('https://unpkg.com/three@0.160.0/build/three.module.js');
+  } catch (e2) {
+    document.getElementById('err').style.display = 'block';
+    document.getElementById('err').textContent = '⚠ بارگیری Three.js از هر دو CDN ناموفق بود — اتصال اینترنت/فیلترشکن را بررسی کنید';
+    throw e2;
+  }
+}
 
 /* ============================================================
    Pillar 4.1 — deterministic gradient noise + fBM + domain warp
