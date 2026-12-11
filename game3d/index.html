@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>جاخالی — بازی سه‌بعدی</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f1a; font-family: Tahoma, sans-serif; }
+  #hud {
+    position: fixed; top: 16px; right: 16px; z-index: 10;
+    color: #fff; font-size: 22px; font-weight: bold;
+    text-shadow: 0 2px 6px rgba(0,0,0,.6); pointer-events: none;
+  }
+  #overlay {
+    position: fixed; inset: 0; z-index: 20;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(8, 12, 24, .82); color: #fff; text-align: center;
+    backdrop-filter: blur(4px);
+  }
+  #overlay h1 { font-size: 42px; margin-bottom: 12px; }
+  #overlay p { font-size: 17px; color: #aab4cf; margin-bottom: 8px; }
+  #overlay button {
+    margin-top: 18px; padding: 12px 36px; font-size: 20px; font-family: inherit;
+    border: none; border-radius: 10px; cursor: pointer;
+    background: linear-gradient(135deg, #6c5ce7, #00cec9); color: #fff;
+  }
+  #overlay button:hover { filter: brightness(1.15); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="hud">امتیاز: <span id="score">0</span></div>
+<div id="overlay">
+  <h1>🎯 جاخالی</h1>
+  <p>با کلیدهای جهت‌دار یا WASD حرکت کن و از موانع رد شو!</p>
+  <p>روی موبایل: لمس چپ/راست صفحه</p>
+  <button id="startBtn">شروع بازی</button>
+</div>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0f1a);
+scene.fog = new THREE.Fog(0x0b0f1a, 30, 90);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 200);
+camera.position.set(0, 5.5, 11);
+camera.lookAt(0, 1, -6);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0x9bb8ff, 0x223, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(6, 12, 8);
+scene.add(sun);
+
+const LANE_X = [-3.2, 0, 3.2];
+const track = new THREE.Mesh(
+  new THREE.BoxGeometry(11, 0.5, 300),
+  new THREE.MeshStandardMaterial({ color: 0x1c2740, roughness: .9 })
+);
+track.position.set(0, -0.25, -120);
+scene.add(track);
+
+for (let i = 0; i < 40; i++) {
+  const stripe = new THREE.Mesh(
+    new THREE.BoxGeometry(0.3, 0.02, 2.2),
+    new THREE.MeshBasicMaterial({ color: 0x3a4a6b })
+  );
+  stripe.position.set(0, 0.011, -i * 7);
+  scene.add(stripe);
+}
+
+const player = new THREE.Mesh(
+  new THREE.CapsuleGeometry(0.55, 0.9, 6, 16),
+  new THREE.MeshStandardMaterial({ color: 0x00cec9, emissive: 0x0a4d4a, roughness: .35 })
+);
+player.position.set(0, 1.1, 4);
+scene.add(player);
+
+const obstacles = [];
+const obstacleColors = [0xe74c3c, 0xe67e22, 0x9b59b6];
+
+function spawnObstacle() {
+  const lane = Math.floor(Math.random() * 3);
+  const geo = Math.random() < 0.5
+    ? new THREE.BoxGeometry(2.2, 2, 2.2)
+    : new THREE.ConeGeometry(1.3, 2.6, 6);
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    color: obstacleColors[Math.floor(Math.random() * obstacleColors.length)],
+    roughness: .5
+  }));
+  m.position.set(LANE_X[lane], 1, -95);
+  scene.add(m);
+  obstacles.push(m);
+}
+
+const stars = new THREE.Points(
+  new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(
+    Array.from({ length: 900 }, () => [(Math.random() - .5) * 220, Math.random() * 60 + 10, -Math.random() * 200 - 20]).flat(), 3)),
+  new THREE.PointsMaterial({ color: 0x8899cc, size: 0.35 })
+);
+scene.add(stars);
+
+let lane = 1, speed = 26, score = 0, playing = false, spawnTimer = 0;
+const keys = {};
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (!playing && (e.code === 'Space' || e.code === 'Enter')) start();
+});
+addEventListener('keyup', e => keys[e.code] = false);
+addEventListener('touchstart', e => {
+  if (!playing) return;
+  lane += (e.touches[0].clientX < innerWidth / 2) ? -1 : 1;
+  lane = Math.max(0, Math.min(2, lane));
+});
+
+const overlay = document.getElementById('overlay');
+const scoreEl = document.getElementById('score');
+document.getElementById('startBtn').onclick = start;
+
+function start() {
+  playing = true;
+  lane = 1; speed = 26; score = 0; spawnTimer = 0;
+  for (const o of obstacles) scene.remove(o);
+  obstacles.length = 0;
+  player.position.set(LANE_X[lane], 1.1, 4);
+  overlay.classList.add('hidden');
+}
+
+function gameOver() {
+  playing = false;
+  overlay.querySelector('h1').textContent = '💥 باختی!';
+  overlay.querySelector('p').textContent = 'امتیاز نهایی: ' + Math.floor(score);
+  document.getElementById('startBtn').textContent = 'بازی دوباره';
+  overlay.classList.remove('hidden');
+}
+
+const clock = new THREE.Clock();
+
+function tick() {
+  requestAnimationFrame(tick);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if (keys.ArrowLeft || keys.KeyA) { lane--; keys.ArrowLeft = keys.KeyA = false; }
+  if (keys.ArrowRight || keys.KeyD) { lane++; keys.ArrowRight = keys.KeyD = false; }
+  lane = Math.max(0, Math.min(2, lane));
+
+  player.position.x += (LANE_X[lane] - player.position.x) * Math.min(1, dt * 14);
+  player.rotation.z = (LANE_X[lane] - player.position.x) * 0.35;
+  player.position.y = 1.1 + Math.sin(clock.elapsedTime * 9) * 0.08;
+
+  if (playing) {
+    speed += dt * 0.9;
+    score += dt * 12;
+    scoreEl.textContent = Math.floor(score);
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnObstacle();
+      spawnTimer = Math.max(0.32, 0.9 - speed / 90);
+    }
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const o = obstacles[i];
+      o.position.z += speed * dt;
+      o.rotation.y += dt * 1.5;
+      if (o.position.z > 8) { scene.remove(o); obstacles.splice(i, 1); continue; }
+      const dx = Math.abs(o.position.x - player.position.x);
+      const dz = Math.abs(o.position.z - player.position.z);
+      if (dx < 1.5 && dz < 1.5) gameOver();
+    }
+  }
+
+  for (const s of track.parent.children) {}
+  camera.position.x += (player.position.x * 0.55 - camera.position.x) * Math.min(1, dt * 6);
+  camera.lookAt(player.position.x * 0.4, 1, -6);
+  renderer.render(scene, camera);
+}
+tick();
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
