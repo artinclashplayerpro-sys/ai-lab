@@ -19,15 +19,39 @@
 </style>
 </head>
 <body>
-<div id="stats">FPS -- · sim tick 120 Hz · elements 10 Hz</div>
+<div id="stats">FPS -- · sim tick 120 Hz · elements 10 Hz · <span id="padState">🎮 —</span></div>
 <div id="hud">
   <b>BEDROCK Playground</b> — برش قابل‌بازی موتور<br>
   <b>W A S D</b> حرکت · <b>Space</b> پرش · <b>درگ موس</b> چرخش دوربین · <b>اسکرول</b> زوم<br>
-  <b>کلیک چپ</b> پرتاب سنگ (فیزیک Verlet + CCD)<br>
+  <b>کلیک چپ</b> پرتاب سنگ (فیزیک Verlet + CCD) — <b>کلیک اول</b> موس را قفل می‌کند (Esc: رها)<br>
   <b>کلیک راست</b> جریان برق به نقطه هدف — فقط در آب منشر می‌شود!<br>
+  <b>🎮 دسته</b> چپ: حرکت · راست: دوربین · A: پرش · B/RT: پرتاب · LT: برق (+لرزش)<br>
+  <b>📱 موبایل</b> جوی‌استیک چپ + دکمه‌ها راست · کشیدن روی صحنه: دوربین<br>
   آب زیرِ برق گرم می‌شود (قرمز) — همان ماتریس برهم‌کنش سند فنی
 </div>
 <div id="msg"></div>
+<div id="touchUI" style="display:none">
+  <div id="joy"><div id="joyKnob"></div></div>
+  <div id="btns">
+    <div class="tbtn" id="btnJump">پرش</div>
+    <div class="tbtn" id="btnThrow">پرتاب</div>
+    <div class="tbtn" id="btnBolt">⚡ برق</div>
+  </div>
+</div>
+<style>
+  #touchUI{position:fixed;inset:0;pointer-events:none;z-index:10}
+  #joy{position:absolute;bottom:34px;left:30px;width:120px;height:120px;border-radius:50%;
+       background:rgba(255,255,255,.08);border:2px solid rgba(160,200,255,.35);
+       pointer-events:auto;touch-action:none}
+  #joyKnob{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;
+           border-radius:50%;background:rgba(140,190,255,.45);border:2px solid rgba(200,225,255,.6)}
+  #btns{position:absolute;bottom:34px;right:26px;display:flex;flex-direction:column;gap:12px}
+  .tbtn{width:74px;height:74px;border-radius:50%;background:rgba(255,255,255,.09);
+        border:2px solid rgba(255,220,140,.4);color:#ffe9b8;font-size:14px;display:flex;
+        align-items:center;justify-content:center;pointer-events:auto;touch-action:none;
+        user-select:none;-webkit-user-select:none}
+  .tbtn:active{background:rgba(255,220,140,.25)}
+</style>
 <div id="err" style="display:none;position:fixed;left:10px;right:10px;bottom:10px;background:#5b1620;color:#ffd7d7;padding:12px;border-radius:10px;font-size:13px;direction:rtl;z-index:99"></div>
 <script>
 window.addEventListener('error', function(e){
@@ -214,6 +238,7 @@ function stepRocks() {
     const g=groundH(r.p.x,r.p.z);
     if (r.p.y < g+0.22) {
       r.p.y=g+0.22;
+      if (!r.hitOnce) { r.hitOnce=true; rumble(90,0.4,0.2); }   // impact feedback
       if (Math.abs(r.v.y)>1.5) r.v.y=Math.abs(r.v.y)*0.35;
       else { r.v.y=0; r.v.x*=0.85; r.v.z*=0.85; }
     }
@@ -278,34 +303,132 @@ function tickElements() {                                // 10 Hz, ordered
    Input + third-person camera
    ============================================================ */
 const keys={};
+let jumpQueued=false;
 addEventListener('keydown',e=>{ keys[e.code]=true; if(e.code==='Space')e.preventDefault(); });
 addEventListener('keyup',  e=>{ keys[e.code]=false; });
 let camYaw=0, camPitch=0.45, camDist=14, dragging=false, dragMoved=0, lx=0, ly=0;
-renderer.domElement.addEventListener('mousedown',e=>{ dragging=true; dragMoved=0; lx=e.clientX; ly=e.clientY; });
-addEventListener('mouseup',e=>{ dragging=false; });
+let pointerLocked=false, throwCd=0, boltCd=0;
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+
+/* ---- Pointer Lock: click once to capture the mouse (FPS-style look) ---- */
+renderer.domElement.addEventListener('mousedown',e=>{
+  if (pointerLocked) {
+    if (e.button===0 && throwCd<=0) { throwRock(); throwCd=0.30; rumble(140,0.55,0.25); }
+    else if (e.button===2 && boltCd<=0) { castBoltScreen(e.clientX,e.clientY); boltCd=0.80; rumble(260,0.30,0.75); }
+    return;
+  }
+  dragging=true; dragMoved=0; lx=e.clientX; ly=e.clientY;
+});
+addEventListener('mouseup',e=>{
+  if (!pointerLocked && dragging) {
+    dragging=false;
+    if (dragMoved<6 && e.button===0) renderer.domElement.requestPointerLock?.();
+  }
+});
+document.addEventListener?.('pointerlockchange',()=>{
+  pointerLocked = document.pointerLockElement===renderer.domElement;
+  msg(pointerLocked ? '🖱 موس قفل شد — کلیک چپ: پرتاب · کلیک راست: برق · Esc: رها' : 'موس آزاد شد — کلیک برای قفل دوباره');
+});
 addEventListener('mousemove',e=>{
+  if (pointerLocked) {                                    // FPS-style look
+    camYaw   -= e.movementX*0.0026;
+    camPitch  = clamp(camPitch + e.movementY*0.0026, 0.08, 1.3);
+    return;
+  }
   if(!dragging) return;
   const dx=e.clientX-lx, dy=e.clientY-ly; lx=e.clientX; ly=e.clientY;
   dragMoved+=Math.abs(dx)+Math.abs(dy);
-  camYaw -= dx*0.005; camPitch = Math.min(1.3, Math.max(0.08, camPitch+dy*0.004));
+  camYaw -= dx*0.005; camPitch = clamp(camPitch+dy*0.004, 0.08, 1.3);
 });
-addEventListener('wheel',e=>{ camDist=Math.min(40,Math.max(5,camDist+e.deltaY*0.02)); });
+addEventListener('wheel',e=>{ camDist=clamp(camDist+e.deltaY*0.02,5,40); });
 renderer.domElement.addEventListener('contextmenu',e=>e.preventDefault());
+
+/* ---- Gamepad: standard mapping, radial deadzone, dual-rumble ---- */
+let padIndex=null, padJumpLatch=false;
+const padState=document.getElementById('padState');
+addEventListener('gamepadconnected',e=>{ padIndex=e.gamepad.index; msg('🎮 دسته وصل شد — آنالوگ چپ: حرکت · راست: دوربین · A: پرش · RT: پرتاب · LT: برق'); });
+addEventListener('gamepaddisconnected',e=>{ if(e.gamepad.index===padIndex){ padIndex=null; msg('🎮 دسته قطع شد'); } });
+function rumble(ms, strong, weak){
+  try {
+    const gp = padIndex!==null ? navigator.getGamepads?.()[padIndex] : null;
+    gp?.vibrationActuator?.playEffect('dual-rumble',{duration:ms,strongMagnitude:strong,weakMagnitude:weak});
+  } catch(_) {}
+}
+const dz=v=>{ v=v||0; return Math.abs(v)<0.15 ? 0 : (v-Math.sign(v)*0.15)/0.85; };
+const padMove={x:0,z:0};
+function pollGamepad(frameDt){
+  padMove.x=0; padMove.z=0;
+  if (padState) padState.textContent = padIndex!==null ? '🎮 وصل' : '🎮 —';
+  if (padIndex===null) return;
+  const gp = navigator.getGamepads?.()[padIndex]; if(!gp) return;
+  padMove.x = dz(gp.axes[0]); padMove.z = dz(gp.axes[1]);
+  camYaw   -= dz(gp.axes[2])*2.8*frameDt;
+  camPitch  = clamp(camPitch + dz(gp.axes[3])*2.0*frameDt, 0.08, 1.3);
+  const btn=i=>!!(gp.buttons[i]&&(gp.buttons[i].pressed||gp.buttons[i].value>0.5));
+  if (btn(0) && !padJumpLatch) { padJumpLatch=true; queueJump(); }
+  if (!btn(0)) padJumpLatch=false;
+  if (btn(7) && throwCd<=0) { throwRock(); throwCd=0.30; rumble(140,0.55,0.25); }
+  if (btn(6) && boltCd<=0)  { castBoltNDC(0,-0.15); boltCd=0.80; rumble(260,0.30,0.75); }
+  if (btn(1) && throwCd<=0) { throwRock(); throwCd=0.30; rumble(140,0.55,0.25); }   // B هم پرتاب
+}
+
+/* ---- Touch: virtual joystick (left) + action buttons (right) ---- */
+const touchVec={x:0,z:0};
+let joyTouchId=null, camTouchId=null, camTouchLX=0, camTouchLY=0;
+function setupTouch(){
+  const joy=document.getElementById('joy'), knob=document.getElementById('joyKnob');
+  const pad=(id,on,off)=>{ const el=document.getElementById(id);
+    el.addEventListener('touchstart',e=>{e.preventDefault();on(e);},{passive:false});
+    el.addEventListener('touchmove',e=>{e.preventDefault();on(e);},{passive:false});
+    el.addEventListener('touchend',e=>{e.preventDefault();off(e);},{passive:false});
+  };
+  pad('joy',e=>{
+    const t=e.changedTouches[0], r=joy.getBoundingClientRect();
+    const cx=r.left+r.width/2, cy=r.top+r.height/2;
+    let dx=(t.clientX-cx)/(r.width/2), dy=(t.clientY-cy)/(r.height/2);
+    const l=Math.hypot(dx,dy); if(l>1){dx/=l;dy/=l;}
+    touchVec.x=dx; touchVec.z=dy;
+    knob.style.transform=`translate(${dx*38}px,${dy*38}px)`;
+  },e=>{ touchVec.x=0; touchVec.z=0; knob.style.transform='translate(0,0)'; });
+  const tap=(id,fn)=>{ const el=document.getElementById(id);
+    el.addEventListener('touchstart',e=>{e.preventDefault();fn();},{passive:false}); };
+  tap('btnJump',()=>queueJump());
+  tap('btnThrow',()=>{ if(throwCd<=0){ throwRock(); throwCd=0.30; } });
+  tap('btnBolt', ()=>{ if(boltCd<=0){ castBoltNDC(0,-0.15); boltCd=0.80; } });
+  renderer.domElement.addEventListener('touchstart',e=>{
+    for (const t of e.changedTouches)
+      if (t.clientX>innerWidth*0.35 && camTouchId===null){ camTouchId=t.identifier; camTouchLX=t.clientX; camTouchLY=t.clientY; }
+  },{passive:true});
+  renderer.domElement.addEventListener('touchmove',e=>{
+    for (const t of e.changedTouches)
+      if (t.identifier===camTouchId){
+        camYaw   -= (t.clientX-camTouchLX)*0.006;
+        camPitch  = clamp(camPitch+(t.clientY-camTouchLY)*0.005,0.08,1.3);
+        camTouchLX=t.clientX; camTouchLY=t.clientY;
+      }
+  },{passive:true});
+  renderer.domElement.addEventListener('touchend',e=>{
+    for (const t of e.changedTouches) if (t.identifier===camTouchId) camTouchId=null;
+  },{passive:true});
+}
+if ('ontouchstart' in globalThis || navigator.maxTouchPoints>0) {
+  document.getElementById('touchUI').style.display='block';
+  setupTouch();
+}
 const raycaster=new THREE.Raycaster(), ndc=new THREE.Vector2();
 const rockGeo=new THREE.DodecahedronGeometry(0.22);
 const rockMat=new THREE.MeshLambertMaterial({color:0x8a7f72});
 const rockMeshes=new Map();
 function msg(t){ const m=document.getElementById('msg'); m.textContent=t; m.style.opacity=1;
                  clearTimeout(msg.t); msg.t=setTimeout(()=>m.style.opacity=0,2200); }
-function throwRock(){                                   // left click (no drag)
+function throwRock(){                                   // left click / RT
   raycaster.setFromCamera(new THREE.Vector2(0,-0.05), camera);
   const d=raycaster.ray.direction;
   rocks.push({ p:{x:player.x+d.x, y:player.y+1.2, z:player.z+d.z},
-               v:{x:d.x*26, y:d.y*26+3, z:d.z*26}, prev:null });
+               v:{x:d.x*26, y:d.y*26+3, z:d.z*26}, prev:null, hitOnce:false });
 }
-function castBolt(cx,cy){                               // right click
-  ndc.set((cx/innerWidth)*2-1, -(cy/innerHeight)*2+1);
-  raycaster.setFromCamera(ndc, camera);
+function castBoltNDC(nx,ny){                            // right click / LT / دکمه لمسی
+  raycaster.setFromCamera({x:nx,y:ny}, camera);
   const t=(WATER_LEVEL+1- raycaster.ray.origin.y)/raycaster.ray.direction.y;
   if (!(t>0) || !isFinite(t)) { msg('نقطه نامعتبر'); return; }
   const hx=raycaster.ray.origin.x+raycaster.ray.direction.x*t;
@@ -320,10 +443,10 @@ function castBolt(cx,cy){                               // right click
     }
   msg('برق فقط در آب هدایت می‌شود (ستون ۱.۲ سند فنی)');
 }
-renderer.domElement.addEventListener('pointerdown',e=>{
-  if (e.button===2) castBolt(e.clientX,e.clientY);
-});
-addEventListener('click',e=>{ if(dragMoved<6 && e.button===0) throwRock(); });
+function castBoltScreen(cx,cy){
+  castBoltNDC((cx/innerWidth)*2-1, -(cy/innerHeight)*2+1);
+}
+function queueJump(){ jumpQueued=true; }
 
 /* ============================================================
    Main loop — accumulator (Pillar 3.2) + 10 Hz element accumulator
@@ -336,15 +459,22 @@ function frame(now){
   fpsN++; if(now-fpsT>500){ stats.textContent=
     `FPS ${Math.round(fpsN*1000/(now-fpsT))} · rocks ${rocks.length} · energized(total) ${energizedTotal}`; fpsN=0; fpsT=now; }
 
-  /* player: camera-relative walk (Pillar 3.1 spirit) */
+  /* player: camera-relative walk (Pillar 3.1 spirit) — keyboard + gamepad + touch */
+  throwCd=Math.max(0,throwCd-frameDt); boltCd=Math.max(0,boltCd-frameDt);
+  pollGamepad(frameDt);
   const fwd=[Math.sin(camYaw),Math.cos(camYaw)], right=[fwd[1],-fwd[0]];
-  let mx=0,mz=0;
+  let mx=0,mz=0,mag=0;
   if(keys.KeyW){mx+=fwd[0];mz+=fwd[1];} if(keys.KeyS){mx-=fwd[0];mz-=fwd[1];}
   if(keys.KeyA){mx+=right[0];mz+=right[1];} if(keys.KeyD){mx-=right[0];mz-=right[1];}
-  const ml=Math.hypot(mx,mz);
-  if(ml>0){ mx/=ml; mz/=ml; player.x+=mx*6*frameDt; player.z+=mz*6*frameDt; }
+  mx+=fwd[0]*(-padMove.z)+fwd[0]*(-touchVec.z);
+  mz+=fwd[1]*(-padMove.z)+fwd[1]*(-touchVec.z);
+  mx+=right[0]*(padMove.x+touchVec.x); mz+=right[1]*(padMove.x+touchVec.x);
+  mag=Math.min(1,Math.hypot(mx,mz));
+  if(mag>0.01){ mx/=Math.hypot(mx,mz); mz/=Math.hypot(mx,mz);
+                player.x+=mx*6*mag*frameDt; player.z+=mz*6*mag*frameDt; }
   const gh=groundH(player.x,player.z)+1.8;
-  if(keys.Space && player.onGround){ player.vy=7.5; player.onGround=false; }
+  if((keys.Space||jumpQueued) && player.onGround){ player.vy=7.5; player.onGround=false; }
+  jumpQueued=false;
   player.vy+=GRAV*frameDt; player.y+=player.vy*frameDt;
   if(player.y<=gh){ player.y=gh; player.vy=0; player.onGround=true; }
 
