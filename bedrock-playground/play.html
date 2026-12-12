@@ -37,6 +37,7 @@
   🔊 صدای رویه‌ای (بدون فایل) — باران/باد محیطی، رعد، جرقه، پاشش، برخورد · <b>M</b>: بی‌صدا<br>
   🌿🔥 گیاه کنار آب می‌روید؛ گرما/برق آتش می‌گیرد، آب خاموشش می‌کند و تبخیر می‌شود — صاعقهٔ طوفان روی علف خشک می‌افتد<br>
   💾 <b>K</b> ذخیرهٔ دنیا · 📂 <b>L</b> بارگذاری (localStorage مرورگر)<br>
+  🌍 <b>N</b> دنیای جدید (seed تصادفی) — همان seed همیشه همان دنیا؛ در آدرس هم می‌توانید ?seed= بدهید<br>
   🦌 گله: تشنه‌ها دنبال آب می‌روند و واقعاً می‌نوشند؛ آتش را می‌بینند و فرار می‌کنند — در آتش بمانند، جای دیگر ظاهر می‌شوند
 </div>
 <div id="msg"></div>
@@ -51,6 +52,7 @@
   <div id="btns2">
     <div class="tbtn2" id="btnSave">💾</div>
     <div class="tbtn2" id="btnLoad">📂</div>
+    <div class="tbtn2" id="btnWorld">🌍</div>
   </div>
 </div>
 <style>
@@ -140,7 +142,9 @@ function noise2(u, v, seed) {           // returns {v, dx, dy} analytic
   }
   return {v:V, dx:DX, dy:DY};
 }
-const TP = { seed:1337, octaves:6, baseFreq:1/48, lacunarity:2, gain:0.5, amplitude:10, warp:6 };
+/* world seed: ?seed=N in the URL picks the world — same seed, same world (Pillar 4.1) */
+const WORLD_SEED=(Math.abs(parseInt(new URLSearchParams(location.search).get('seed')))||1337)>>>0;
+const TP = { seed:WORLD_SEED, octaves:6, baseFreq:1/48, lacunarity:2, gain:0.5, amplitude:10, warp:6 };
 function fbm(x, z, p=TP) {              // domain warp + 6 octaves (Pillar 4.1)
   let px=x, pz=z, a=1, f=p.baseFreq*2;
   for (let i=0;i<3;i++) {
@@ -584,6 +588,7 @@ addEventListener('keydown',e=>{ keys[e.code]=true;
     msg(muted?'🔇 صدا خاموش شد':'🔊 صدا روشن شد'); }
   if (e.code==='KeyK') saveWorld();
   if (e.code==='KeyL') loadWorld();
+  if (e.code==='KeyN') location.href=location.pathname+'?seed='+slotHash((Date.now()&0xffffffff)>>>0,999);
   if(e.code==='Space')e.preventDefault(); });
 addEventListener('keyup',  e=>{ keys[e.code]=false; });
 let camYaw=0, camPitch=0.45, camDist=14, dragging=false, dragMoved=0, lx=0, ly=0;
@@ -679,6 +684,7 @@ function setupTouch(){
   tap('btnWater',()=>{ if(waterCd<=0){ castWaterNDC(0,-0.15); waterCd=0.40; } });
   tap('btnSave',()=>saveWorld());
   tap('btnLoad',()=>loadWorld());
+  tap('btnWorld',()=>{ location.href=location.pathname+'?seed='+slotHash((Date.now()&0xffffffff)>>>0,999); });
   renderer.domElement.addEventListener('touchstart',e=>{
     for (const t of e.changedTouches)
       if (t.clientX>innerWidth*0.35 && camTouchId===null){ camTouchId=t.identifier; camTouchLX=t.clientX; camTouchLY=t.clientY; }
@@ -765,7 +771,7 @@ function unb64(str, Type){
 const WORLD_KEY='bedrock-world-v1';
 function saveWorld(){
   try {
-    localStorage.setItem(WORLD_KEY, JSON.stringify({ v:1, elTicks,
+    localStorage.setItem(WORLD_KEY, JSON.stringify({ v:1, seed:WORLD_SEED, elTicks,
       player:{x:player.x, y:player.y, z:player.z},
       water:b64(water), temp:b64(temp), charge:b64(charge),
       plant:b64(plant), burn:b64(burn), burnAge:b64(burnAge) }));
@@ -779,6 +785,7 @@ function loadWorld(){
   try {
     const d=JSON.parse(raw);
     if (d.v!==1) throw new Error('نسخهٔ ذخیره ناشناخته');
+    if (d.seed!==undefined && d.seed!==WORLD_SEED) throw new Error('این ذخیره مال دنیای دیگری است — آدرس را با ?seed='+d.seed+' باز کنید');
     water.set(unb64(d.water, Float32Array));
     temp.set(unb64(d.temp, Float32Array));
     charge.set(unb64(d.charge, Float32Array));
@@ -886,7 +893,7 @@ function updateSys(frameDt, dayT){
   sys.innerHTML = `🕐 <b>${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}</b> — ${phase} · ☔ ${['صاف','باران','طوفان'][wMode]}<br>`
     + `💧 جرم آب: ${wmass.toFixed(1)}<br>⚡ وکسل برق‌گرفته: ${zap}<br>`
     + `🌡 بیشینهٔ دما: ${Math.round(tmax)}°<br>`
-    + `🌿 گیاه: ${pl} · 🔥 آتش: ${fr}<br>🦌 گله: ${herd.length}`;
+    + `🌿 گیاه: ${pl} · 🔥 آتش: ${fr}<br>🦌 گله: ${herd.length}<br>🌍 seed: ${WORLD_SEED}`;
 }
 
 /* ============================================================
