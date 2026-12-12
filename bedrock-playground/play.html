@@ -1,0 +1,1031 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BEDROCK Playground v2 — پیش‌نمایش موتور سیستمی</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b0e14;font-family:Vazirmatn,Tahoma,sans-serif}
+  #hud{position:fixed;top:10px;right:10px;color:#dfe6f3;background:rgba(8,12,22,.72);
+       padding:10px 14px;border-radius:10px;font-size:13px;line-height:1.9;pointer-events:none;
+       border:1px solid rgba(120,160,255,.25);max-width:340px}
+  #hud b{color:#8fd0ff}
+  #stats{position:fixed;top:10px;left:10px;color:#9fe8a8;background:rgba(8,12,22,.72);
+         padding:8px 12px;border-radius:10px;font-size:12px;font-variant-numeric:tabular-nums;
+         border:1px solid rgba(120,255,160,.2);pointer-events:none;direction:ltr}
+  #sys{position:fixed;top:46px;left:10px;color:#cfe3ff;background:rgba(8,12,22,.72);
+       padding:8px 12px;border-radius:10px;font-size:12px;line-height:1.8;
+       border:1px solid rgba(120,160,255,.25);pointer-events:none;font-variant-numeric:tabular-nums}
+  #msg{position:fixed;bottom:14px;right:50%;transform:translateX(50%);color:#ffd479;
+       background:rgba(8,12,22,.8);padding:6px 16px;border-radius:8px;font-size:14px;
+       pointer-events:none;opacity:0;transition:opacity .3s}
+</style>
+</head>
+<body>
+<div id="stats">FPS -- · sim tick 120 Hz · elements 10 Hz · <span id="padState">🎮 —</span></div>
+<div id="sys"></div>
+<div id="hud">
+  <b>BEDROCK Playground</b> — برش قابل‌بازی موتور<br>
+  <b>W A S D</b> حرکت · <b>Space</b> پرش · <b>درگ موس</b> چرخش دوربین · <b>اسکرول</b> زوم<br>
+  <b>کلیک چپ</b> پرتاب سنگ (فیزیک Verlet + CCD) — <b>کلیک اول</b> موس را قفل می‌کند (Esc: رها)<br>
+  <b>کلیک راست</b> جریان برق به نقطه هدف — فقط در آب منشر می‌شود!<br>
+  <b>🎮 دسته</b> چپ: حرکت · راست: دوربین · A: پرش · B/RT: پرتاب · LT: برق (+لرزش)<br>
+  <b>📱 موبایل</b> جوی‌استیک چپ + دکمه‌ها راست · کشیدن روی صحنه: دوربین<br>
+  آب زیرِ برق گرم می‌شود (قرمز) — همان ماتریس برهم‌کنش سند فنی<br>
+  🌗 چرخهٔ شبانه‌روز ۱۲۰ ثانیه — شاخص‌های سیستمی (آب/برق/حرارت) سمت چپ<br>
+  ⛈ طوفان: برقِ آسمان خودش به آب می‌زند و باران، شبکهٔ آب را پر می‌کند<br>
+  🔊 صدای رویه‌ای (بدون فایل) — باران/باد محیطی، رعد، جرقه، پاشش، برخورد · <b>M</b>: بی‌صدا<br>
+  🌿🔥 گیاه کنار آب می‌روید؛ گرما/برق آتش می‌گیرد، آب خاموشش می‌کند و تبخیر می‌شود — صاعقهٔ طوفان روی علف خشک می‌افتد<br>
+  💾 <b>K</b> ذخیرهٔ دنیا · 📂 <b>L</b> بارگذاری (localStorage مرورگر)<br>
+  🦌 گله: تشنه‌ها دنبال آب می‌روند و واقعاً می‌نوشند؛ آتش را می‌بینند و فرار می‌کنند — در آتش بمانند، جای دیگر ظاهر می‌شوند
+</div>
+<div id="msg"></div>
+<div id="touchUI" style="display:none">
+  <div id="joy"><div id="joyKnob"></div></div>
+  <div id="btns">
+    <div class="tbtn" id="btnJump">پرش</div>
+    <div class="tbtn" id="btnThrow">پرتاب</div>
+    <div class="tbtn" id="btnBolt">⚡ برق</div>
+    <div class="tbtn" id="btnWater">💧 آب</div>
+  </div>
+  <div id="btns2">
+    <div class="tbtn2" id="btnSave">💾</div>
+    <div class="tbtn2" id="btnLoad">📂</div>
+  </div>
+</div>
+<style>
+  #touchUI{position:fixed;inset:0;pointer-events:none;z-index:10}
+  #joy{position:absolute;bottom:34px;left:30px;width:120px;height:120px;border-radius:50%;
+       background:rgba(255,255,255,.08);border:2px solid rgba(160,200,255,.35);
+       pointer-events:auto;touch-action:none}
+  #joyKnob{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;
+           border-radius:50%;background:rgba(140,190,255,.45);border:2px solid rgba(200,225,255,.6)}
+  #btns{position:absolute;bottom:34px;right:26px;display:flex;flex-direction:column;gap:12px}
+  #btns2{position:absolute;bottom:34px;left:170px;display:flex;gap:10px}
+  .tbtn2{width:54px;height:54px;border-radius:50%;background:rgba(255,255,255,.09);
+         border:2px solid rgba(170,220,255,.4);color:#cfe8ff;font-size:18px;display:flex;
+         align-items:center;justify-content:center;pointer-events:auto;touch-action:none;
+         user-select:none;-webkit-user-select:none}
+  .tbtn2:active{background:rgba(170,220,255,.25)}
+  .tbtn{width:74px;height:74px;border-radius:50%;background:rgba(255,255,255,.09);
+        border:2px solid rgba(255,220,140,.4);color:#ffe9b8;font-size:14px;display:flex;
+        align-items:center;justify-content:center;pointer-events:auto;touch-action:none;
+        user-select:none;-webkit-user-select:none}
+  .tbtn:active{background:rgba(255,220,140,.25)}
+</style>
+<div id="err" style="display:none;position:fixed;left:10px;right:10px;bottom:10px;background:#5b1620;color:#ffd7d7;padding:12px;border-radius:10px;font-size:13px;direction:rtl;z-index:99"></div>
+<script>
+window.addEventListener('error', function(e){
+  var d = document.getElementById('err');
+  d.style.display = 'block';
+  d.textContent = '⚠ خطا در بارگذاری موتور: ' + (e.message || 'نامشخص') + ' — اتصال اینترنت (دسترسی به CDN) را بررسی کنید';
+});
+</script>
+
+<script type="module">
+
+let THREE;
+try {
+  THREE = await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
+} catch (e1) {
+  try {
+    THREE = await import('https://unpkg.com/three@0.160.0/build/three.module.js');
+  } catch (e2) {
+    document.getElementById('err').style.display = 'block';
+    document.getElementById('err').textContent = '⚠ بارگیری Three.js از هر دو CDN ناموفق بود — اتصال اینترنت/فیلترشکن را بررسی کنید';
+    throw e2;
+  }
+}
+
+/* ============================================================
+   Pillar 4.1 — deterministic gradient noise + fBM + domain warp
+   (same structure/constants family as worldgen/noise.hpp + fbm.hpp)
+   ============================================================ */
+function hash2(x, y, seed) {
+  let h = (seed ^ 0x9E3779B9) >>> 0;
+  h = Math.imul(h ^ (x >>> 0), 0x85EBCA6B) >>> 0; h ^= h >>> 13;
+  h = Math.imul(h ^ (y >>> 0), 0xC2B2AE35) >>> 0; h ^= h >>> 16;
+  return h >>> 0;
+}
+const GRAD = [
+  [1,0],[-1,0],[0,1],[0,-1],
+  [0.7071,0.7071],[-0.7071,0.7071],[0.7071,-0.7071],[-0.7071,-0.7071],
+  [0.9239,0.3827],[-0.9239,0.3827],[0.9239,-0.3827],[-0.9239,-0.3827],
+  [0.3827,0.9239],[-0.3827,0.9239],[0.3827,-0.9239],[-0.3827,-0.9239],
+];
+const fade  = t => t*t*t*(t*(t*6-15)+10);
+const dfade = t => 30*t*t*(t-1)*(t-1);
+function noise2(u, v, seed) {           // returns {v, dx, dy} analytic
+  const fu = Math.floor(u), fv = Math.floor(v);
+  const x0 = fu|0, y0 = fv|0;
+  const tx = u-fu, ty = v-fv;
+  const wx = fade(tx), wy = fade(ty);
+  const dwx = dfade(tx), dwy = dfade(ty);
+  const g = [[0,0],[0,0],[0,0],[0,0]];
+  for (let j=0;j<2;j++) for (let i=0;i<2;i++) {
+    const h = hash2(x0+i, y0+j, seed);
+    g[j*2+i] = GRAD[h & 15];
+  }
+  const dxr=[tx,tx-1], dyr=[ty,ty-1];
+  let V=0, DX=0, DY=0;
+  for (let j=0;j<2;j++) for (let i=0;i<2;i++) {
+    const gi = g[j*2+i];
+    const dot = gi[0]*dxr[i] + gi[1]*dyr[j];
+    const fx = i===0 ? 1-wx : wx, fy = j===0 ? 1-wy : wy;
+    const dfx = i===0 ? -dwx : dwx, dfy = j===0 ? -dwy : dwy;
+    const w = fx*fy;
+    V += dot*w;
+    DX += gi[0]*w + dot*dfx*fy;
+    DY += gi[1]*w + dot*fx*dfy;
+  }
+  return {v:V, dx:DX, dy:DY};
+}
+const TP = { seed:1337, octaves:6, baseFreq:1/48, lacunarity:2, gain:0.5, amplitude:10, warp:6 };
+function fbm(x, z, p=TP) {              // domain warp + 6 octaves (Pillar 4.1)
+  let px=x, pz=z, a=1, f=p.baseFreq*2;
+  for (let i=0;i<3;i++) {
+    const sx = noise2(x*f, z*f, (p.seed ^ 0x5F356495)>>>0);
+    const sz = noise2(x*f+31.416, z*f-27.183, (p.seed ^ 0x2C1B3C6D)>>>0);
+    px += sx.v*a*p.warp; pz += sz.v*a*p.warp;
+    a *= p.gain; f *= p.lacunarity;
+  }
+  let h=0, amp=p.amplitude, freq=p.baseFreq;
+  for (let i=0;i<p.octaves;i++) {
+    h += noise2(px*freq, pz*freq, (p.seed + i*0x9E37)>>>0).v * amp;
+    amp *= p.gain; freq *= p.lacunarity;
+  }
+  return h;
+}
+/* pool basin carved into the terrain (systemic water needs a bowl) */
+const POOL = {x:64, z:64, r:12, depth:5};
+function terrainH(x, z) {
+  let h = fbm(x, z);
+  const dx=x-POOL.x, dz=z-POOL.z, r=Math.hypot(dx,dz);
+  if (r < POOL.r) h -= POOL.depth * (1 - (r/POOL.r)*(r/POOL.r));
+  return h;
+}
+
+/* ============================================================
+   Scene — Pillar 5 visual language (stylized, vertex-ish tinting)
+   ============================================================ */
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0e1a2b);
+scene.fog = new THREE.Fog(0x0e1a2b, 90, 220);
+const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.1, 600);
+const sun = new THREE.DirectionalLight(0xfff2d8, 2.2);
+sun.position.set(60, 90, 30); scene.add(sun);
+const hemi = new THREE.HemisphereLight(0x8fb5ff, 0x2a2418, 0.9); scene.add(hemi);
+
+/* ============================================================
+   Day/night cycle — deterministic 120 s full day (Pillar 5 mood)
+   dayT 0 = 06:00 sunrise, 0.25 = noon, 0.5 = 18:00 sunset, 0.75 = midnight
+   ============================================================ */
+const DAY_LEN = 120;
+const SKY = { day:new THREE.Color(0x4c7dbb), night:new THREE.Color(0x070d1a),
+              dawn:new THREE.Color(0xc27447) };
+const SUN = { base:new THREE.Color(0xfff2d8), warm:new THREE.Color(0xff9a5a) };
+const FLASH = new THREE.Color(0xdfe8ff);
+function updateSky(nowMs){
+  const dayT = (nowMs/1000/DAY_LEN) % 1;
+  const ang = dayT * Math.PI*2, elev = Math.sin(ang);
+  sun.position.set(Math.cos(ang)*120, Math.max(elev,-0.3)*140, 40);
+  const dayF = clamp((elev-0.05)/0.30, 0, 1);          // night→day ramp
+  const dawnF = Math.max(0, 1-Math.abs(elev)/0.22);    // horizon glow
+  scene.background.copy(SKY.night).lerp(SKY.day, dayF).lerp(SKY.dawn, dawnF*0.65);
+  scene.fog.color.copy(scene.background);
+  sun.intensity = 0.25 + dayF*2.0;
+  sun.color.copy(SUN.base).lerp(SUN.warm, dawnF);
+  hemi.intensity = 0.35 + dayF*0.65;
+  return dayT;
+}
+
+const MAP = 128, SEG = 128;
+const tg = new THREE.PlaneGeometry(MAP, MAP, SEG, SEG);
+tg.rotateX(-Math.PI/2);
+{
+  const pos = tg.attributes.position, col = [];
+  for (let i=0;i<pos.count;i++) {
+    const wx = pos.getX(i)+MAP/2, wz = pos.getZ(i)+MAP/2;
+    const h = terrainH(wx, wz);
+    pos.setY(i, h);
+    const hn = (h+8)/20;                                  // Pillar 5 tinting
+    let r=0.30+0.30*hn, g=0.42*(1-0.35*hn), b=0.22+0.1*hn;
+    if (h > 7) { r=g=b=0.92; }                            // snow caps
+    else if (h < -2.5) { r=0.45; g=0.40; b=0.30; }        // wet rock rim
+    col.push(r,g,b);
+  }
+  tg.setAttribute('color', new THREE.Float32BufferAttribute(col,3));
+  tg.computeVertexNormals();
+}
+scene.add(new THREE.Mesh(tg, new THREE.MeshLambertMaterial({vertexColors:true})));
+
+/* water surface per column (drawn from the element grid, so it is the
+   SAME data the electricity runs through — not decoration) */
+const GRID = { n:32, h:12, size:1.0 };                    // 1 m voxels (JS-tuned)
+GRID.x0 = POOL.x-16; GRID.z0 = POOL.z-16;
+const NV = GRID.n*GRID.h*GRID.n;
+const vidx = (x,y,z) => x + y*GRID.n + z*GRID.n*GRID.h;   // z stride = W*H (grid 32x12x32)
+const temp=new Float32Array(NV), tempNext=new Float32Array(NV);
+const water=new Float32Array(NV), charge=new Float32Array(NV);
+const WATER_LEVEL = 2.5;   // absolute level; grid floor sits at y=0
+const solid=new Uint8Array(NV);
+for (let z=0;z<GRID.n;z++) for (let x=0;x<GRID.n;x++) {
+  const wx=GRID.x0+x+0.5, wz=GRID.z0+z+0.5, th=terrainH(wx,wz);
+  const pr=Math.hypot(wx-POOL.x, wz-POOL.z);
+  for (let y=0;y<GRID.h;y++) {
+    const wy=y+0.5;
+    if (wy<=th) solid[vidx(x,y,z)]=1;
+    if (pr<=POOL.r+1 && wy>th && wy<WATER_LEVEL) water[vidx(x,y,z)]=1;   // mass, not flag
+  }
+}
+/* opening waterfall: a blob dumped above the pool so flow is visible at start */
+for (let dx=0;dx<2;dx++) for (let dz=0;dz<2;dz++)
+  for (let y=8;y<12;y++) water[vidx(16+dx,y,16+dz)]=1.0;
+
+/* flora: growth stage 0..3 in the air voxel right above the ground surface.
+   Fire is a real element here: heat/charge ignites, water extinguishes+evaporates,
+   burning heats its voxel (which feeds the same diffusion field as bolts). */
+const plant=new Uint8Array(NV), burn=new Uint8Array(NV), burnAge=new Uint8Array(NV);
+const surfaceY=new Int8Array(GRID.n*GRID.n);
+for (let z=0;z<GRID.n;z++) for (let x=0;x<GRID.n;x++){
+  let sy=-1;
+  for (let y=GRID.h-1;y>=0;y--) if (solid[vidx(x,y,z)]) { sy=y; break; }
+  surfaceY[z*GRID.n+x]=sy;
+}
+
+/* element instanced rendering */
+const voxelGeo = new THREE.BoxGeometry(1,1,1);
+const voxelMat = new THREE.MeshLambertMaterial({transparent:true, opacity:0.85});
+const voxMesh = new THREE.InstancedMesh(voxelGeo, voxelMat, 8192);
+voxMesh.count = 0; scene.add(voxMesh);
+const dummy = new THREE.Object3D(), vcol = new THREE.Color();
+
+/* rain streaks (cosmetic only — the systemic water lives in tickWeather) */
+const dropGeo = new THREE.BoxGeometry(0.06, 0.8, 0.06);
+const dropMat = new THREE.MeshBasicMaterial({ color:0x9fc8ff, transparent:true, opacity:0.38 });
+const dropMesh = new THREE.InstancedMesh(dropGeo, dropMat, 512);
+dropMesh.count = 0; scene.add(dropMesh);
+const drops = [];
+
+/* flora render: stage-scaled blades, orange→charcoal while burning */
+const bladeGeo = new THREE.BoxGeometry(0.34, 1, 0.34);
+const bladeMat = new THREE.MeshLambertMaterial({ transparent:true, opacity:0.92 });
+const bladeMesh = new THREE.InstancedMesh(bladeGeo, bladeMat, 4096);
+bladeMesh.count = 0; scene.add(bladeMesh);
+const FIRE_COLD = new THREE.Color(1, 0.55, 0.1), FIRE_OLD = new THREE.Color(0.16, 0.12, 0.1);
+const PLANT_C = new THREE.Color(0.18, 0.62, 0.22);
+
+/* herd render: one box per creature, tinted by behaviour */
+const beastGeo = new THREE.BoxGeometry(0.5, 0.5, 0.9);
+const beastMat = new THREE.MeshLambertMaterial();
+const beastMesh = new THREE.InstancedMesh(beastGeo, beastMat, 32);
+beastMesh.count = 0; scene.add(beastMesh);
+const BEAST_C = [new THREE.Color(0x8a6a42), new THREE.Color(0x7a5a38),
+                 new THREE.Color(0xd9d3c8), new THREE.Color(0x6a8a5a)];
+
+/* ============================================================
+   Pillar 3.2 — fixed-timestep Verlet + CCD (sim/fixed_loop.hpp)
+   ============================================================ */
+const DT = 1/120, MAXSUB = 8;
+let acc = 0;
+const GRAV = -9.81;
+const player = { x:POOL.x, y:0, z:POOL.z+20, vx:0, vy:0, vz:0, onGround:false, yaw:0 };
+player.y = terrainH(player.x, player.z)+1.8;
+const rocks = [];            // {p:{x,y,z}, v:{x,y,z}, prev:{x,y,z}}
+function groundH(x,z){ return terrainH(x,z); }
+function ccdTerrain(b, dt) {                            // Pillar 8.1
+  const speed = Math.hypot(b.v.x,b.v.y,b.v.z);
+  if (speed*dt < 0.25*0.25) return;
+  const steps = Math.min(8, Math.ceil(speed*dt/0.2));
+  for (let s=1;s<=steps;s++) {
+    const t=s/steps;
+    const x=b.p.x+b.v.x*dt*t, y=b.p.y+b.v.y*dt*t, z=b.p.z+b.v.z*dt*t;
+    if (y < groundH(x,z)) {                             // clamp to impact
+      b.p.x=x; b.p.z=z; b.p.y=groundH(x,z);
+      b.v.x*=0.4; b.v.z*=0.4; b.v.y=Math.abs(b.v.y)*0.35;
+      return;
+    }
+  }
+}
+function stepRocks() {
+  for (const r of rocks) {
+    const dt=DT, dt2=dt*dt;
+    r.prev={...r.p};
+    ccdTerrain(r, dt);
+    const nx=r.p.x+r.v.x*dt, ny=r.p.y+r.v.y*dt+0.5*GRAV*dt2, nz=r.p.z+r.v.z*dt;
+    r.v.x=(nx-r.p.x)/dt; r.v.y=(ny-r.p.y)/dt; r.v.z=(nz-r.p.z)/dt;
+    r.p.x=nx; r.p.y=ny; r.p.z=nz;
+    const g=groundH(r.p.x,r.p.z);
+    if (r.p.y < g+0.22) {
+      r.p.y=g+0.22;
+      if (!r.hitOnce) { r.hitOnce=true; rumble(90,0.4,0.2); sfx.thud(); }   // impact feedback
+      if (Math.abs(r.v.y)>1.5) r.v.y=Math.abs(r.v.y)*0.35;
+      else { r.v.y=0; r.v.x*=0.85; r.v.z*=0.85; }
+    }
+  }
+  for (let i=rocks.length-1;i>=0;i--)
+    if (rocks[i].p.y < groundH(rocks[i].p.x,rocks[i].p.z)-6) {
+      const m=rockMeshes.get(rocks[i]);
+      if (m) { scene.remove(m); rockMeshes.delete(rocks[i]); }
+      rocks.splice(i,1);
+    }
+}
+
+/* ============================================================
+   Pillar 1.2 — element systems at 10 Hz (elements/systems.hpp)
+   ============================================================ */
+const eventsBuf=[[],[]]; let evIdx=0;
+const ELE = { hopDecay:0.70, minCharge:0.01, chargeDecay:0.90, chargeHeat:0.50,
+              diffusivity:0.08, maxTemp:300 };
+let energizedTotal=0;
+function publishElectrified(x,y,z,volt){ eventsBuf[evIdx].push({x,y,z,volt}); }
+function electrifyBFS() {
+  const q=[];
+  for (const e of eventsBuf[evIdx^1]) {
+    const s=vidx(e.x,e.y,e.z);
+    if (water[s]<0.05) continue;
+    q.push([s,e.volt]); charge[s]+=e.volt; energizedTotal++;
+  }
+  const off=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+  for (let qi=0; qi<q.length; qi++) {
+    const [v,c]=q[qi]; const next=c*ELE.hopDecay;
+    if (next<ELE.minCharge) continue;
+    const x=v%GRID.n, y=Math.floor(v/GRID.n)%GRID.h, z=Math.floor(v/(GRID.n*GRID.h));
+    for (const [ox,oy,oz] of off) {
+      const nx=x+ox, ny=y+oy, nz=z+oz;
+      if (nx<0||ny<0||nz<0||nx>=GRID.n||ny>=GRID.h||nz>=GRID.n) continue;
+      const n=vidx(nx,ny,nz);
+      if (water[n]<0.05) continue;
+      if (charge[n]>=ELE.minCharge && charge[n]>=next) continue;
+      charge[n]+=next; energizedTotal++;
+      q.push([n,next]);
+    }
+  }
+}
+function flowWater(){                                   // cellular settle (elements/systems.hpp)
+  for (let z=0;z<GRID.n;z++)
+   for (let y=GRID.h-1;y>=0;y--)
+    for (let x=0;x<GRID.n;x++){
+      const i=vidx(x,y,z), m=water[i];
+      if (m<=0.02) continue;
+      const bi=y>0?vidx(x,y-1,z):-1;
+      if (bi>=0 && !solid[bi] && water[bi]<0.99){
+        const mv=Math.min(m*0.9, 0.99-water[bi]);       // fall down
+        water[i]-=mv; water[bi]+=mv;
+      }
+      if (y===0 || water[bi]>=0.95){                    // settled: split sideways
+        const sides=[x>0?vidx(x-1,y,z):-1, x<GRID.n-1?vidx(x+1,y,z):-1,
+                     z>0?vidx(x,y,z-1):-1, z<GRID.n-1?vidx(x,y,z+1):-1];
+        for (const s of sides){
+          if (s<0 || solid[s]) continue;
+          if (water[s] < water[i]-0.02){
+            const mv=(water[i]-water[s])*0.25;
+            water[i]-=mv; water[s]+=mv;
+          }
+        }
+      }
+    }
+}
+
+/* ============================================================
+   Weather — deterministic 20 s slots over element ticks (10 Hz × 200).
+   0 = clear · 1 = rain (mass input) · 2 = storm (rain + sky bolts)
+   ============================================================ */
+const slotHash = (s, k) => {
+  let h = (0xC0FFEE ^ Math.imul(s, 0x85EBCA6B) ^ Math.imul(k, 0xC2B2AE35)) >>> 0;
+  h ^= h >>> 13; h = Math.imul(h, 0x27D4EB2F) >>> 0; h ^= h >>> 16;
+  return h >>> 0;
+};
+let elTicks=0, wMode=0, flashT=0, dropSerial=0;
+function tickWeather(){
+  const slot=Math.floor(elTicks/200);
+  const r=slotHash(slot,1)/4294967296;
+  wMode = r<0.12 ? 2 : r<0.40 ? 1 : 0;                 // 12% storm · 28% rain
+  if (!wMode) return;
+  const nDrop = wMode===1 ? 6 : 14;
+  for (let k=0;k<nDrop;k++){
+    const h=slotHash(elTicks,17+k);
+    const gx=h%GRID.n, gz=(h>>>8)%GRID.n;
+    for (let y=GRID.h-1;y>=0;y--){                     // land on the surface
+      const i=vidx(gx,y,gz);
+      if (solid[i]) break;
+      if (water[i]<0.99){ water[i]+=Math.min(0.12,0.99-water[i]); break; }
+    }
+  }
+  if (wMode===2 && slotHash(elTicks,101)/4294967296<0.12){
+    const h=slotHash(elTicks,211);
+    const gx=h%GRID.n, gz=(h>>>8)%GRID.n;
+    let hit=false;
+    for (let y=GRID.h-1;y>=0;y--){                     // bolt hits water only
+      const i=vidx(gx,y,gz);
+      if (water[i]>0.05){ publishElectrified(gx,y,gz,12); hit=true; break; }
+    }
+    if (hit){ flashT=0.18; rumble(70,0.8,1.0); sfx.thunder(); }
+    else {                                             // dry land: strike may torch grass
+      const sy=surfaceY[gz*GRID.n+gx];
+      if (sy>=0 && sy+1<GRID.h){
+        const i=vidx(gx,sy+1,gz);
+        if (plant[i] && slotHash(elTicks,313)/4294967296<0.5) burn[i]=1;
+      }
+    }
+  }
+}
+
+/* flora growth + fire propagation — closed systemic loop with water/heat */
+const FLORA = { growTicks:3, growRain:10, spreadP:0.25, burnTicks:24, igniteTemp:60, igniteCharge:0.15 };
+function tickFlora(){
+  const nGrow = wMode>0 ? FLORA.growRain : FLORA.growTicks;   // rain speeds growth
+  for (let k=0;k<nGrow;k++){
+    const h=slotHash(elTicks,701+k);
+    const gx=h%GRID.n, gz=(h>>>8)%GRID.n;
+    const sy=surfaceY[gz*GRID.n+gx];
+    if (sy<0 || sy+1>=GRID.h) continue;
+    const i=vidx(gx,sy+1,gz);
+    if (solid[i]||burn[i]||water[i]>0.05) continue;            // submerged: no growth
+    if (plant[i]<3){ plant[i]++; continue; }
+    if ((h>>>16)%3===0){                                       // mature: colonize a neighbor
+      const nx=gx+((h>>>18)%3)-1, nz=gz+((h>>>20)%3)-1;
+      if (nx<0||nx>=GRID.n||nz<0||nz>=GRID.n) continue;
+      const sy2=surfaceY[nz*GRID.n+nx];
+      if (sy2<0||sy2+1>=GRID.h) continue;
+      const j=vidx(nx,sy2+1,nz);
+      if (!solid[j]&&!burn[j]&&!plant[j]&&water[j]<=0.05) plant[j]=1;
+    }
+  }
+  for (let i=0;i<NV;i++){
+    if (plant[i] && !burn[i] && (temp[i]>FLORA.igniteTemp || charge[i]>FLORA.igniteCharge)) burn[i]=1;
+    if (!burn[i]) continue;
+    if (water[i]>0.05){                                        // water wins: douse + evaporate
+      burn[i]=0; burnAge[i]=0;
+      water[i]=Math.max(0,water[i]-0.2);
+      temp[i]=Math.min(temp[i]+30, ELE.maxTemp);
+      continue;
+    }
+    temp[i]=Math.min(temp[i]+45, ELE.maxTemp);                 // fire feeds the heat field
+    if (++burnAge[i]>FLORA.burnTicks){ burn[i]=0; burnAge[i]=0; plant[i]=0; continue; }
+    const x=i%GRID.n, y=Math.floor(i/GRID.n)%GRID.h, z=Math.floor(i/(GRID.n*GRID.h));
+    const nbs=[x>0?i-1:-1, x<GRID.n-1?i+1:-1,
+               z>0?i-GRID.n*GRID.h:-1, z<GRID.n-1?i+GRID.n*GRID.h:-1];
+    for (const n of nbs){
+      if (n<0 || !plant[n] || burn[n] || water[n]>0.05) continue;
+      if (slotHash(elTicks^i, 907+(n&1023))/4294967296 < FLORA.spreadP) burn[n]=1;
+    }
+  }
+}
+
+/* ============================================================
+   Herd — simple deterministic creatures. Thirsty → walk to the
+   nearest water column → drink REAL mass · fire nearby → flee ·
+   standing in fire → respawn elsewhere. Decisions at 10 Hz,
+   movement every frame.
+   ============================================================ */
+const HERD = { n:12, walk:2.2, run:5.0, senseR:9, thirstRate:0.25, drink:0.06 };
+const herd=[];
+function herdSpawn(id){
+  for (let tries=0; tries<64; tries++){
+    const h=slotHash(id*97+tries, 421);
+    const gx=h%GRID.n, gz=(h>>>8)%GRID.n;
+    const sy=surfaceY[gz*GRID.n+gx];
+    if (sy<0||sy+1>=GRID.h) continue;
+    const i=vidx(gx,sy+1,gz);
+    if (solid[i]||water[i]>0.05||burn[i]) continue;
+    return { x:GRID.x0+gx+0.5, z:GRID.z0+gz+0.5, thirst:0,
+             heading:(h>>>16)/4294967296*Math.PI*2, mode:0 };
+  }
+  return null;
+}
+for (let id=0;id<HERD.n;id++){ const c=herdSpawn(id); if (c) herd.push(c); }
+const herdWet=new Uint8Array(GRID.n*GRID.n);
+function tickHerd(){                                   // 10 Hz decisions
+  for (let z=0;z<GRID.n;z++) for (let x=0;x<GRID.n;x++){
+    let wet=0;
+    for (let y=GRID.h-1;y>=0;y--) if (water[vidx(x,y,z)]>0.05){ wet=1; break; }
+    herdWet[z*GRID.n+x]=wet;
+  }
+  for (let ci=0;ci<herd.length;ci++){
+    const c=herd[ci];
+    c.thirst=Math.min(1, c.thirst+HERD.thirstRate*0.1);
+    const gx=Math.floor(c.x-GRID.x0), gz=Math.floor(c.z-GRID.z0);
+    if (gx<0||gz<0||gx>=GRID.n||gz>=GRID.n) continue;
+    const sy=surfaceY[gz*GRID.n+gx];
+    const here=(sy>=0&&sy+1<GRID.h)?vidx(gx,sy+1,gz):-1;
+    if (here>=0 && burn[here]){                        // caught by fire → respawn
+      const nc=herdSpawn(ci+HERD.n); if (nc) herd[ci]=nc;
+      continue;
+    }
+    let fire=null, fireD=1e9, waterCol=null, waterD=1e9;
+    for (let z=0;z<GRID.n;z++) for (let x=0;x<GRID.n;x++){
+      const wx=GRID.x0+x+0.5, wz=GRID.z0+z+0.5;
+      const d=Math.hypot(wx-c.x, wz-c.z);
+      if (d>HERD.senseR) continue;
+      if (herdWet[z*GRID.n+x] && d<waterD){ waterCol={x:wx,z:wz}; waterD=d; }
+      const sy2=surfaceY[z*GRID.n+x];
+      if (sy2>=0 && burn[vidx(x,sy2+1,z)] && d<fireD){ fire={x:wx,z:wz}; fireD=d; }
+    }
+    if (fire && fireD<4){                              // flee
+      c.mode=2; c.heading=Math.atan2(c.x-fire.x, c.z-fire.z);
+    } else if (c.thirst>0.55 && waterCol){
+      if (waterD<1.2 && here>=0){                      // drink real mass
+        for (let y=GRID.h-1;y>=0;y--){
+          const i=vidx(gx,y,gz);
+          if (water[i]>0.05){ water[i]=Math.max(0, water[i]-HERD.drink); c.thirst=0; c.mode=3; break; }
+        }
+      } else { c.mode=1; c.heading=Math.atan2(waterCol.x-c.x, waterCol.z-c.z); }
+    } else {
+      c.mode=0;
+      if (slotHash(elTicks,517+ci)/4294967296<0.2)
+        c.heading+=(slotHash(elTicks,613+ci)/4294967296-0.5)*2.0;
+    }
+  }
+}
+function moveHerd(dt){                                 // per-frame movement
+  for (const c of herd){
+    const sp=c.mode===2?HERD.run : c.mode===1?HERD.walk*1.3 : HERD.walk;
+    c.x=Math.min(GRID.x0+GRID.n-0.5, Math.max(GRID.x0+0.5, c.x+Math.sin(c.heading)*sp*dt));
+    c.z=Math.min(GRID.z0+GRID.n-0.5, Math.max(GRID.z0+0.5, c.z+Math.cos(c.heading)*sp*dt));
+  }
+}
+
+function tickElements() {                                // 10 Hz, ordered
+  elTicks++;
+  evIdx^=1;                                              // buffer swap
+  electrifyBFS();
+  for (let i=0;i<NV;i++) if (charge[i]>0) temp[i]=Math.min(temp[i]+charge[i]*ELE.chargeHeat, ELE.maxTemp);
+  const coeff=ELE.diffusivity*(1/10)/1.0;                // dt=0.1, dx=1
+  for (let z=0;z<GRID.n;z++) for (let y=0;y<GRID.h;y++) for (let x=0;x<GRID.n;x++) {
+    const i=vidx(x,y,z); const t=temp[i]; let lap=0;
+    if (x>0) lap+=temp[i-1]-t;           if (x<GRID.n-1) lap+=temp[i+1]-t;
+    if (y>0) lap+=temp[i-GRID.n]-t;      if (y<GRID.h-1) lap+=temp[i+GRID.n]-t;
+    if (z>0) lap+=temp[i-GRID.n*GRID.h]-t; if (z<GRID.n-1) lap+=temp[i+GRID.n*GRID.h]-t;
+    tempNext[i]=t+coeff*lap;
+  }
+  temp.set(tempNext);    // Jacobi commit (double-buffer semantics, JS-tuned)
+  flowWater();           // cellular water flow (the world is alive)
+  tickWeather();         // deterministic rain + sky bolts (weather feeds the grid)
+  tickFlora();           // growth + fire (closed loop with water and heat)
+  tickHerd();            // creatures: thirst, drinking, fleeing fire
+  for (let i=0;i<NV;i++) if (charge[i]>0){ charge[i]*=ELE.chargeDecay; if(charge[i]<ELE.minCharge)charge[i]=0; }
+  eventsBuf[evIdx^1].length=0;                           // clear drained
+}
+
+/* ============================================================
+   Input + third-person camera
+   ============================================================ */
+const keys={};
+let jumpQueued=false;
+addEventListener('pointerdown',()=>initAudio());        // autoplay policy: first gesture
+addEventListener('keydown',e=>{ keys[e.code]=true;
+  initAudio();
+  if (e.code==='KeyM'){ muted=!muted; if (master) master.gain.value=muted?0:0.6;
+    msg(muted?'🔇 صدا خاموش شد':'🔊 صدا روشن شد'); }
+  if (e.code==='KeyK') saveWorld();
+  if (e.code==='KeyL') loadWorld();
+  if(e.code==='Space')e.preventDefault(); });
+addEventListener('keyup',  e=>{ keys[e.code]=false; });
+let camYaw=0, camPitch=0.45, camDist=14, dragging=false, dragMoved=0, lx=0, ly=0;
+let pointerLocked=false, throwCd=0, boltCd=0, waterCd=0;
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+
+/* ---- Pointer Lock: click once to capture the mouse (FPS-style look) ---- */
+renderer.domElement.addEventListener('mousedown',e=>{
+  if (pointerLocked) {
+    if (e.button===0 && throwCd<=0) { throwRock(); throwCd=0.30; rumble(140,0.55,0.25); }
+    else if (e.button===2 && boltCd<=0) { castBoltScreen(e.clientX,e.clientY); boltCd=0.80; rumble(260,0.30,0.75); }
+    return;
+  }
+  dragging=true; dragMoved=0; lx=e.clientX; ly=e.clientY;
+});
+addEventListener('mouseup',e=>{
+  if (!pointerLocked && dragging) {
+    dragging=false;
+    if (dragMoved<6 && e.button===0) renderer.domElement.requestPointerLock?.();
+  }
+});
+document.addEventListener?.('pointerlockchange',()=>{
+  pointerLocked = document.pointerLockElement===renderer.domElement;
+  msg(pointerLocked ? '🖱 موس قفل شد — کلیک چپ: پرتاب · کلیک راست: برق · Esc: رها' : 'موس آزاد شد — کلیک برای قفل دوباره');
+});
+addEventListener('mousemove',e=>{
+  if (pointerLocked) {                                    // FPS-style look
+    camYaw   -= e.movementX*0.0026;
+    camPitch  = clamp(camPitch + e.movementY*0.0026, 0.08, 1.3);
+    return;
+  }
+  if(!dragging) return;
+  const dx=e.clientX-lx, dy=e.clientY-ly; lx=e.clientX; ly=e.clientY;
+  dragMoved+=Math.abs(dx)+Math.abs(dy);
+  camYaw -= dx*0.005; camPitch = clamp(camPitch+dy*0.004, 0.08, 1.3);
+});
+addEventListener('wheel',e=>{ camDist=clamp(camDist+e.deltaY*0.02,5,40); });
+renderer.domElement.addEventListener('contextmenu',e=>e.preventDefault());
+
+/* ---- Gamepad: standard mapping, radial deadzone, dual-rumble ---- */
+let padIndex=null, padJumpLatch=false;
+const padState=document.getElementById('padState');
+addEventListener('gamepadconnected',e=>{ padIndex=e.gamepad.index; msg('🎮 دسته وصل شد — آنالوگ چپ: حرکت · راست: دوربین · A: پرش · RT: پرتاب · LT: برق'); });
+addEventListener('gamepaddisconnected',e=>{ if(e.gamepad.index===padIndex){ padIndex=null; msg('🎮 دسته قطع شد'); } });
+function rumble(ms, strong, weak){
+  try {
+    const gp = padIndex!==null ? navigator.getGamepads?.()[padIndex] : null;
+    gp?.vibrationActuator?.playEffect('dual-rumble',{duration:ms,strongMagnitude:strong,weakMagnitude:weak});
+  } catch(_) {}
+}
+const dz=v=>{ v=v||0; return Math.abs(v)<0.15 ? 0 : (v-Math.sign(v)*0.15)/0.85; };
+const padMove={x:0,z:0};
+function pollGamepad(frameDt){
+  padMove.x=0; padMove.z=0;
+  if (padState) padState.textContent = padIndex!==null ? '🎮 وصل' : '🎮 —';
+  if (padIndex===null) return;
+  const gp = navigator.getGamepads?.()[padIndex]; if(!gp) return;
+  padMove.x = dz(gp.axes[0]); padMove.z = dz(gp.axes[1]);
+  camYaw   -= dz(gp.axes[2])*2.8*frameDt;
+  camPitch  = clamp(camPitch + dz(gp.axes[3])*2.0*frameDt, 0.08, 1.3);
+  const btn=i=>!!(gp.buttons[i]&&(gp.buttons[i].pressed||gp.buttons[i].value>0.5));
+  if (btn(0) && !padJumpLatch) { padJumpLatch=true; queueJump(); }
+  if (!btn(0)) padJumpLatch=false;
+  if (btn(7) && throwCd<=0) { throwRock(); throwCd=0.30; rumble(140,0.55,0.25); }
+  if (btn(6) && boltCd<=0)  { castBoltNDC(0,-0.15); boltCd=0.80; rumble(260,0.30,0.75); }
+  if (btn(1) && throwCd<=0) { throwRock(); throwCd=0.30; rumble(140,0.55,0.25); }   // B هم پرتاب
+  if (btn(2) && waterCd<=0) { castWaterNDC(0,-0.15); waterCd=0.40; rumble(100,0.2,0.5); }  // X: آب
+}
+
+/* ---- Touch: virtual joystick (left) + action buttons (right) ---- */
+const touchVec={x:0,z:0};
+let joyTouchId=null, camTouchId=null, camTouchLX=0, camTouchLY=0;
+function setupTouch(){
+  const joy=document.getElementById('joy'), knob=document.getElementById('joyKnob');
+  const pad=(id,on,off)=>{ const el=document.getElementById(id);
+    el.addEventListener('touchstart',e=>{e.preventDefault();on(e);},{passive:false});
+    el.addEventListener('touchmove',e=>{e.preventDefault();on(e);},{passive:false});
+    el.addEventListener('touchend',e=>{e.preventDefault();off(e);},{passive:false});
+  };
+  pad('joy',e=>{
+    const t=e.changedTouches[0], r=joy.getBoundingClientRect();
+    const cx=r.left+r.width/2, cy=r.top+r.height/2;
+    let dx=(t.clientX-cx)/(r.width/2), dy=(t.clientY-cy)/(r.height/2);
+    const l=Math.hypot(dx,dy); if(l>1){dx/=l;dy/=l;}
+    touchVec.x=dx; touchVec.z=dy;
+    knob.style.transform=`translate(${dx*38}px,${dy*38}px)`;
+  },e=>{ touchVec.x=0; touchVec.z=0; knob.style.transform='translate(0,0)'; });
+  const tap=(id,fn)=>{ const el=document.getElementById(id);
+    el.addEventListener('touchstart',e=>{e.preventDefault();fn();},{passive:false}); };
+  tap('btnJump',()=>queueJump());
+  tap('btnThrow',()=>{ if(throwCd<=0){ throwRock(); throwCd=0.30; } });
+  tap('btnBolt', ()=>{ if(boltCd<=0){ castBoltNDC(0,-0.15); boltCd=0.80; } });
+  tap('btnWater',()=>{ if(waterCd<=0){ castWaterNDC(0,-0.15); waterCd=0.40; } });
+  tap('btnSave',()=>saveWorld());
+  tap('btnLoad',()=>loadWorld());
+  renderer.domElement.addEventListener('touchstart',e=>{
+    for (const t of e.changedTouches)
+      if (t.clientX>innerWidth*0.35 && camTouchId===null){ camTouchId=t.identifier; camTouchLX=t.clientX; camTouchLY=t.clientY; }
+  },{passive:true});
+  renderer.domElement.addEventListener('touchmove',e=>{
+    for (const t of e.changedTouches)
+      if (t.identifier===camTouchId){
+        camYaw   -= (t.clientX-camTouchLX)*0.006;
+        camPitch  = clamp(camPitch+(t.clientY-camTouchLY)*0.005,0.08,1.3);
+        camTouchLX=t.clientX; camTouchLY=t.clientY;
+      }
+  },{passive:true});
+  renderer.domElement.addEventListener('touchend',e=>{
+    for (const t of e.changedTouches) if (t.identifier===camTouchId) camTouchId=null;
+  },{passive:true});
+}
+if ('ontouchstart' in globalThis || navigator.maxTouchPoints>0) {
+  document.getElementById('touchUI').style.display='block';
+  setupTouch();
+}
+const raycaster=new THREE.Raycaster(), ndc=new THREE.Vector2();
+const rockGeo=new THREE.DodecahedronGeometry(0.22);
+const rockMat=new THREE.MeshLambertMaterial({color:0x8a7f72});
+const rockMeshes=new Map();
+function msg(t){ const m=document.getElementById('msg'); m.textContent=t; m.style.opacity=1;
+                 clearTimeout(msg.t); msg.t=setTimeout(()=>m.style.opacity=0,2200); }
+function throwRock(){                                   // left click / RT
+  raycaster.setFromCamera(new THREE.Vector2(0,-0.05), camera);
+  const d=raycaster.ray.direction;
+  rocks.push({ p:{x:player.x+d.x, y:player.y+1.2, z:player.z+d.z},
+               v:{x:d.x*26, y:d.y*26+3, z:d.z*26}, prev:null, hitOnce:false });
+}
+function castBoltNDC(nx,ny){                            // right click / LT / دکمه لمسی
+  raycaster.setFromCamera({x:nx,y:ny}, camera);
+  const t=(WATER_LEVEL+1- raycaster.ray.origin.y)/raycaster.ray.direction.y;
+  if (!(t>0) || !isFinite(t)) { msg('نقطه نامعتبر'); return; }
+  const hx=raycaster.ray.origin.x+raycaster.ray.direction.x*t;
+  const hz=raycaster.ray.origin.z+raycaster.ray.direction.z*t;
+  const gx=Math.floor(hx-GRID.x0), gz=Math.floor(hz-GRID.z0);
+  if (gx<0||gz<0||gx>=GRID.n||gz>=GRID.n){ msg('خارج از میدان المان‌ها است'); return; }
+  for (let y=GRID.h-1;y>=0;y--)
+    if (water[vidx(gx,y,gz)]>0.05){
+      publishElectrified(gx,y,gz,12);
+      msg('⚡ جریان برق در آب منتشر شد — مسیر مقاومت آن را محدود می‌کند');
+      sfx.zap();
+      return;
+    }
+  msg('برق فقط در آب هدایت می‌شود (ستون ۱.۲ سند فنی)');
+}
+function castWaterNDC(nx,ny){                           // 💧 dump water verb
+  raycaster.setFromCamera({x:nx,y:ny}, camera);
+  const t=(WATER_LEVEL+1- raycaster.ray.origin.y)/raycaster.ray.direction.y;
+  if (!(t>0) || !isFinite(t)) { msg('نقطه نامعتبر'); return; }
+  const hx=raycaster.ray.origin.x+raycaster.ray.direction.x*t;
+  const hz=raycaster.ray.origin.z+raycaster.ray.direction.z*t;
+  const gx=Math.floor(hx-GRID.x0), gz=Math.floor(hz-GRID.z0);
+  if (gx<0||gz<0||gx>=GRID.n||gz>=GRID.n){ msg('خارج از میدان المان‌ها است'); return; }
+  for (let y=GRID.h-1;y>=0;y--){
+    const i=vidx(gx,y,gz);
+    if (solid[i]) break;
+    if (water[i]<0.99){ water[i]=Math.min(1,water[i]+1); msg('💧 آب ریخته شد — جریانش را ببین'); sfx.splash(); return; }
+  }
+  msg('این ستون ظرفیت ندارد');
+}
+function castBoltScreen(cx,cy){
+  castBoltNDC((cx/innerWidth)*2-1, -(cy/innerHeight)*2+1);
+}
+function queueJump(){ jumpQueued=true; }
+
+/* ============================================================
+   World persistence — full grid state into localStorage (K/L)
+   ============================================================ */
+function b64(view){
+  const u=new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  let s='';
+  for (let i=0;i<u.length;i+=8192) s+=String.fromCharCode.apply(null, u.subarray(i,Math.min(i+8192,u.length)));
+  return btoa(s);
+}
+function unb64(str, Type){
+  const s=atob(str), u=new Uint8Array(s.length);
+  for (let i=0;i<s.length;i++) u[i]=s.charCodeAt(i);
+  return new Type(u.buffer);
+}
+const WORLD_KEY='bedrock-world-v1';
+function saveWorld(){
+  try {
+    localStorage.setItem(WORLD_KEY, JSON.stringify({ v:1, elTicks,
+      player:{x:player.x, y:player.y, z:player.z},
+      water:b64(water), temp:b64(temp), charge:b64(charge),
+      plant:b64(plant), burn:b64(burn), burnAge:b64(burnAge) }));
+    msg('💾 دنیا ذخیره شد ('+elTicks+' تیک)');
+  } catch(e){ msg('⚠ ذخیره ناموفق: '+e.message); }
+}
+function loadWorld(){
+  let raw=null;
+  try { raw=localStorage.getItem(WORLD_KEY); } catch(e){}
+  if (!raw){ msg('هیچ دنیای ذخیره‌شده‌ای نیست'); return; }
+  try {
+    const d=JSON.parse(raw);
+    if (d.v!==1) throw new Error('نسخهٔ ذخیره ناشناخته');
+    water.set(unb64(d.water, Float32Array));
+    temp.set(unb64(d.temp, Float32Array));
+    charge.set(unb64(d.charge, Float32Array));
+    plant.set(unb64(d.plant, Uint8Array));
+    burn.set(unb64(d.burn, Uint8Array));
+    burnAge.set(unb64(d.burnAge, Uint8Array));
+    elTicks=d.elTicks;
+    player.x=d.player.x; player.y=d.player.y; player.z=d.player.z;
+    msg('📂 دنیا بارگذاری شد (تیک '+d.elTicks+')');
+  } catch(e){ msg('⚠ بارگذاری ناموفق: '+e.message); }
+}
+
+/* ============================================================
+   Procedural audio — WebAudio only, zero assets (Pillar 5 mood)
+   Created lazily on the first user gesture (autoplay policy); M mutes.
+   ============================================================ */
+let AC=null, master=null, muted=false, rainGain=null, windGain=null;
+function noiseBuf(){
+  const b=AC.createBuffer(1, AC.sampleRate*2, AC.sampleRate), d=b.getChannelData(0);
+  for (let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+  return b;
+}
+function initAudio(){
+  if (AC) { AC.resume?.(); return; }
+  try {
+    AC=new (window.AudioContext||window.webkitAudioContext)();
+    master=AC.createGain(); master.gain.value=muted?0:0.6; master.connect(AC.destination);
+    const nb=noiseBuf();
+    const mkLoop=(type,freq,q)=>{
+      const src=AC.createBufferSource(); src.buffer=nb; src.loop=true;
+      const f=AC.createBiquadFilter(); f.type=type; f.frequency.value=freq; f.Q.value=q;
+      const g=AC.createGain(); g.gain.value=0;
+      src.connect(f).connect(g).connect(master); src.start();
+      return g;
+    };
+    rainGain=mkLoop('bandpass', 1900, 0.6);
+    windGain=mkLoop('lowpass', 320, 0.7);
+  } catch(e) { AC=null; }
+}
+function burst(vol, dur, type, freq, q){
+  if (!AC) return;
+  const src=AC.createBufferSource(); src.buffer=noiseBuf();
+  const f=AC.createBiquadFilter(); f.type=type; f.frequency.value=freq; f.Q.value=q||1;
+  const g=AC.createGain(); const t=AC.currentTime;
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  src.connect(f).connect(g).connect(master);
+  src.start(t); src.stop(t+dur);
+}
+const sfx = {
+  thunder: () => { burst(0.7, 1.6, 'lowpass', 240, 0.8); setTimeout(()=>burst(0.35, 1.1, 'lowpass', 140, 0.8), 220); },
+  zap:     () => burst(0.35, 0.16, 'bandpass', 2600, 2),
+  splash:  () => burst(0.4, 0.35, 'bandpass', 750, 1.2),
+  thud:    () => {
+    if (!AC) return;
+    const o=AC.createOscillator(), g=AC.createGain(), t=AC.currentTime;
+    o.type='sine'; o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(45, t+0.18);
+    g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t+0.2);
+    o.connect(g).connect(master); o.start(t); o.stop(t+0.22);
+  },
+};
+function setWeatherAudio(){
+  if (!AC) return;
+  const t=AC.currentTime;
+  rainGain.gain.setTargetAtTime(wMode===1?0.055:wMode===2?0.12:0, t, 0.6);
+  windGain.gain.setTargetAtTime(wMode===2?0.10:0.035, t, 0.6);
+}
+
+/* minimap: terrain + water + charge + player (10 Hz, same tick as elements) */
+const mini=document.getElementById('mini'), mctx=mini.getContext('2d');
+let miniAcc=0;
+function drawMinimap(){
+  const cell=140/GRID.n;
+  mctx.clearRect(0,0,140,140);
+  for (let j=0;j<GRID.n;j++) for (let i=0;i<GRID.n;i++){
+    const v=clamp((terrainH(GRID.x0+i+0.5,GRID.z0+j+0.5)+8)/20,0,1);
+    mctx.fillStyle=`rgb(${Math.round(30+40*v)},${Math.round(38+30*v)},${Math.round(24+20*v)})`;
+    mctx.fillRect(i*cell,j*cell,cell+0.5,cell+0.5);
+  }
+  for (let z=0;z<GRID.n;z++) for (let x=0;x<GRID.n;x++){
+    let wet=false, zap=false;
+    for (let y=0;y<GRID.h;y++){
+      const i=vidx(x,y,z);
+      if (water[i]>0.05) wet=true;
+      if (charge[i]>0.05) zap=true;
+    }
+    if (wet){ mctx.fillStyle='rgba(60,140,255,0.55)'; mctx.fillRect(x*cell,z*cell,cell,cell); }
+    if (zap){ mctx.fillStyle='rgba(255,230,80,0.85)'; mctx.fillRect(x*cell,z*cell,cell,cell); }
+  }
+  mctx.fillStyle='#ff5a5a';
+  mctx.fillRect((player.x-GRID.x0)*cell-2,(player.z-GRID.z0)*cell-2,4,4);
+}
+
+/* systemic HUD: live readouts of the element grid + day clock (2 Hz) */
+const sys=document.getElementById('sys');
+let sysAcc=1;
+function updateSys(frameDt, dayT){
+  sysAcc+=frameDt; if (sysAcc<0.5) return; sysAcc=0;
+  let wmass=0, zap=0, tmax=0, pl=0, fr=0;
+  for (let i=0;i<NV;i++){ wmass+=water[i]; if(charge[i]>0.05)zap++; if(temp[i]>tmax)tmax=temp[i];
+                          if(plant[i])pl++; if(burn[i])fr++; }
+  const hour=(6+dayT*24)%24, hh=Math.floor(hour), mm=Math.floor((hour-hh)*60);
+  const elev=Math.sin(dayT*Math.PI*2);
+  const phase = elev>0.12 ? 'روز' : elev<-0.12 ? 'شب' : (Math.cos(dayT*Math.PI*2)>0 ? 'سپیده‌دم' : 'غروب');
+  sys.innerHTML = `🕐 <b>${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}</b> — ${phase} · ☔ ${['صاف','باران','طوفان'][wMode]}<br>`
+    + `💧 جرم آب: ${wmass.toFixed(1)}<br>⚡ وکسل برق‌گرفته: ${zap}<br>`
+    + `🌡 بیشینهٔ دما: ${Math.round(tmax)}°<br>`
+    + `🌿 گیاه: ${pl} · 🔥 آتش: ${fr}<br>🦌 گله: ${herd.length}`;
+}
+
+/* ============================================================
+   Main loop — accumulator (Pillar 3.2) + 10 Hz element accumulator
+   ============================================================ */
+let last=performance.now(), elAcc=0, fpsT=last, fpsN=0, lastWMode=-1;
+const stats=document.getElementById('stats');
+function frame(now){
+  requestAnimationFrame(frame);
+  const frameDt=Math.min((now-last)/1000, 0.25); last=now;   // Pillar 8.3 clamp
+  fpsN++; if(now-fpsT>500){ stats.textContent=
+    `FPS ${Math.round(fpsN*1000/(now-fpsT))} · rocks ${rocks.length} · energized(total) ${energizedTotal}`; fpsN=0; fpsT=now; }
+
+  /* player: camera-relative walk (Pillar 3.1 spirit) — keyboard + gamepad + touch */
+  throwCd=Math.max(0,throwCd-frameDt); boltCd=Math.max(0,boltCd-frameDt); waterCd=Math.max(0,waterCd-frameDt);
+  pollGamepad(frameDt);
+  if (keys.KeyG && waterCd<=0) { castWaterNDC(0,-0.15); waterCd=0.40; }
+  const fwd=[Math.sin(camYaw),Math.cos(camYaw)], right=[fwd[1],-fwd[0]];
+  let mx=0,mz=0,mag=0;
+  if(keys.KeyW){mx+=fwd[0];mz+=fwd[1];} if(keys.KeyS){mx-=fwd[0];mz-=fwd[1];}
+  if(keys.KeyA){mx+=right[0];mz+=right[1];} if(keys.KeyD){mx-=right[0];mz-=right[1];}
+  mx+=fwd[0]*(-padMove.z)+fwd[0]*(-touchVec.z);
+  mz+=fwd[1]*(-padMove.z)+fwd[1]*(-touchVec.z);
+  mx+=right[0]*(padMove.x+touchVec.x); mz+=right[1]*(padMove.x+touchVec.x);
+  mag=Math.min(1,Math.hypot(mx,mz));
+  if(mag>0.01){ mx/=Math.hypot(mx,mz); mz/=Math.hypot(mx,mz);
+                player.x+=mx*6*mag*frameDt; player.z+=mz*6*mag*frameDt; }
+  const gh=groundH(player.x,player.z)+1.8;
+  if((keys.Space||jumpQueued) && player.onGround){ player.vy=7.5; player.onGround=false; }
+  jumpQueued=false;
+  player.vy+=GRAV*frameDt; player.y+=player.vy*frameDt;
+  if(player.y<=gh){ player.y=gh; player.vy=0; player.onGround=true; }
+
+  /* fixed-timestep sim */
+  acc+=frameDt; let steps=0;
+  while(acc>=DT && steps<MAXSUB){ stepRocks(); acc-=DT; steps++; }
+  if(steps===MAXSUB) acc=0;
+  elAcc+=frameDt; while(elAcc>=0.1){ tickElements(); elAcc-=0.1; }
+  moveHerd(frameDt);     // creatures glide between their 10 Hz decisions
+  miniAcc+=frameDt; if (miniAcc>=0.1){ drawMinimap(); miniAcc=0; }
+  const dayT=updateSky(now); updateSys(frameDt, dayT);   // atmosphere + systemic HUD
+  if (wMode!==lastWMode){ lastWMode=wMode; setWeatherAudio(); }   // ambience follows weather
+  if (flashT>0){                                         // storm flash → sky pop
+    flashT=Math.max(0,flashT-frameDt);
+    scene.background.lerp(FLASH, (flashT/0.18)*0.55);
+    scene.fog.color.copy(scene.background);
+    hemi.intensity += 2.5*(flashT/0.18);
+  }
+
+  /* rain streaks around the player */
+  const rainTarget = wMode===1 ? 90 : wMode===2 ? 190 : 0;
+  while (drops.length < Math.min(rainTarget, dropMesh.instanceMatrix.count)) {
+    const h=slotHash(dropSerial++,57);
+    drops.push({ x:player.x+(h%440-220)/10, y:player.y+18+((h>>>9)%120)/10,
+                 z:player.z+((h>>>20)%440-220)/10 });
+  }
+  if (!rainTarget) drops.length=0;
+  let dn=0;
+  for (const d of drops) {
+    d.y -= 22*frameDt; if (wMode===2) d.x += 5*frameDt;   // storm wind drift
+    if (d.y < groundH(d.x,d.z)) {                         // recycle above the player
+      const h=slotHash(dropSerial++,57);
+      d.x=player.x+(h%440-220)/10; d.z=player.z+((h>>>20)%440-220)/10;
+      d.y=player.y+18+((h>>>9)%120)/10;
+    }
+    dummy.position.set(d.x,d.y,d.z); dummy.scale.set(1,1,1);
+    dummy.updateMatrix(); dropMesh.setMatrixAt(dn++,dummy.matrix);
+  }
+  dropMesh.count=dn; dropMesh.instanceMatrix.needsUpdate=true;
+
+  /* flora voxels */
+  let bn=0;
+  for (let z=0;z<GRID.n && bn<4096;z++) for (let y=0;y<GRID.h && bn<4096;y++) for (let x=0;x<GRID.n && bn<4096;x++) {
+    const i=vidx(x,y,z);
+    if (!plant[i]) continue;
+    const stage=plant[i];
+    dummy.position.set(GRID.x0+x+0.5, y+0.5*(0.3+0.25*stage), GRID.z0+z+0.5);
+    dummy.scale.set(1, 0.3+0.25*stage, 1);
+    dummy.updateMatrix();
+    bladeMesh.setMatrixAt(bn,dummy.matrix);
+    if (burn[i]) vcol.copy(FIRE_COLD).lerp(FIRE_OLD, burnAge[i]/FLORA.burnTicks);
+    else vcol.copy(PLANT_C).multiplyScalar(0.7+0.15*stage);
+    bladeMesh.setColorAt(bn,vcol); bn++;
+  }
+  bladeMesh.count=bn; bladeMesh.instanceMatrix.needsUpdate=true;
+  if (bladeMesh.instanceColor) bladeMesh.instanceColor.needsUpdate=true;
+
+  /* herd */
+  let hn=0;
+  for (const c of herd){
+    if (hn>=32) break;
+    dummy.position.set(c.x, groundH(c.x,c.z)+0.35, c.z);
+    dummy.rotation.set(0, c.heading, 0);
+    dummy.scale.set(1, c.mode===2?1.15:1, c.mode===3?0.8:1);
+    dummy.updateMatrix();
+    beastMesh.setMatrixAt(hn,dummy.matrix);
+    beastMesh.setColorAt(hn,BEAST_C[c.mode]); hn++;
+  }
+  beastMesh.count=hn; beastMesh.instanceMatrix.needsUpdate=true;
+  if (beastMesh.instanceColor) beastMesh.instanceColor.needsUpdate=true;
+
+  /* camera */
+  const cx=player.x - Math.sin(camYaw)*camDist*Math.cos(camPitch);
+  const cz=player.z - Math.cos(camYaw)*camDist*Math.cos(camPitch);
+  const cy=Math.max(terrainH(cx,cz)+1.5, player.y+camDist*Math.sin(camPitch));
+  camera.position.set(cx,cy,cz);
+  camera.lookAt(player.x, player.y+1, player.z);
+
+  /* rocks */
+  for (const r of rocks) {
+    let m=rockMeshes.get(r);
+    if(!m){ m=new THREE.Mesh(rockGeo,rockMat); scene.add(m); rockMeshes.set(r,m); }
+    m.position.set(r.p.x,r.p.y,r.p.z);
+  }
+
+  /* element voxels: every wet voxel (mass-scaled) + charge glow + heat tint */
+  let n=0;
+  outer:
+  for (let z=0;z<GRID.n;z++) for (let y=0;y<GRID.h;y++) for (let x=0;x<GRID.n;x++) {
+    const i=vidx(x,y,z);
+    if (water[i]<=0.05) continue;
+    const heat=Math.min(temp[i]/120,1), ch=Math.min(charge[i]/6,1);
+    vcol.setRGB(Math.max(0,0.06+heat), Math.max(0,0.25+ch*0.75-heat*0.4), Math.max(0,0.75-heat*0.6));
+    dummy.position.set(GRID.x0+x+0.5, y+0.5, GRID.z0+z+0.5);
+    dummy.scale.set(1, clamp(water[i],0.25,1), 1);
+    dummy.updateMatrix();
+    voxMesh.setMatrixAt(n,dummy.matrix); voxMesh.setColorAt(n,vcol); n++;
+    if (n>=8192) break outer;
+  }
+  voxMesh.count=n; voxMesh.instanceMatrix.needsUpdate=true;
+  if (voxMesh.instanceColor) voxMesh.instanceColor.needsUpdate=true;
+
+  renderer.render(scene,camera);
+}
+requestAnimationFrame(frame);
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
