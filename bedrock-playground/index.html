@@ -13,6 +13,9 @@
   #stats{position:fixed;top:10px;left:10px;color:#9fe8a8;background:rgba(8,12,22,.72);
          padding:8px 12px;border-radius:10px;font-size:12px;font-variant-numeric:tabular-nums;
          border:1px solid rgba(120,255,160,.2);pointer-events:none;direction:ltr}
+  #sys{position:fixed;top:46px;left:10px;color:#cfe3ff;background:rgba(8,12,22,.72);
+       padding:8px 12px;border-radius:10px;font-size:12px;line-height:1.8;
+       border:1px solid rgba(120,160,255,.25);pointer-events:none;font-variant-numeric:tabular-nums}
   #msg{position:fixed;bottom:14px;right:50%;transform:translateX(50%);color:#ffd479;
        background:rgba(8,12,22,.8);padding:6px 16px;border-radius:8px;font-size:14px;
        pointer-events:none;opacity:0;transition:opacity .3s}
@@ -20,6 +23,7 @@
 </head>
 <body>
 <div id="stats">FPS -- · sim tick 120 Hz · elements 10 Hz · <span id="padState">🎮 —</span></div>
+<div id="sys"></div>
 <div id="hud">
   <b>BEDROCK Playground</b> — برش قابل‌بازی موتور<br>
   <b>W A S D</b> حرکت · <b>Space</b> پرش · <b>درگ موس</b> چرخش دوربین · <b>اسکرول</b> زوم<br>
@@ -27,7 +31,8 @@
   <b>کلیک راست</b> جریان برق به نقطه هدف — فقط در آب منشر می‌شود!<br>
   <b>🎮 دسته</b> چپ: حرکت · راست: دوربین · A: پرش · B/RT: پرتاب · LT: برق (+لرزش)<br>
   <b>📱 موبایل</b> جوی‌استیک چپ + دکمه‌ها راست · کشیدن روی صحنه: دوربین<br>
-  آب زیرِ برق گرم می‌شود (قرمز) — همان ماتریس برهم‌کنش سند فنی
+  آب زیرِ برق گرم می‌شود (قرمز) — همان ماتریس برهم‌کنش سند فنی<br>
+  🌗 چرخهٔ شبانه‌روز ۱۲۰ ثانیه — شاخص‌های سیستمی (آب/برق/حرارت) سمت چپ
 </div>
 <div id="msg"></div>
 <div id="touchUI" style="display:none">
@@ -36,6 +41,7 @@
     <div class="tbtn" id="btnJump">پرش</div>
     <div class="tbtn" id="btnThrow">پرتاب</div>
     <div class="tbtn" id="btnBolt">⚡ برق</div>
+    <div class="tbtn" id="btnWater">💧 آب</div>
   </div>
 </div>
 <style>
@@ -157,7 +163,29 @@ scene.fog = new THREE.Fog(0x0e1a2b, 90, 220);
 const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.1, 600);
 const sun = new THREE.DirectionalLight(0xfff2d8, 2.2);
 sun.position.set(60, 90, 30); scene.add(sun);
-scene.add(new THREE.HemisphereLight(0x8fb5ff, 0x2a2418, 0.9));
+const hemi = new THREE.HemisphereLight(0x8fb5ff, 0x2a2418, 0.9); scene.add(hemi);
+
+/* ============================================================
+   Day/night cycle — deterministic 120 s full day (Pillar 5 mood)
+   dayT 0 = 06:00 sunrise, 0.25 = noon, 0.5 = 18:00 sunset, 0.75 = midnight
+   ============================================================ */
+const DAY_LEN = 120;
+const SKY = { day:new THREE.Color(0x4c7dbb), night:new THREE.Color(0x070d1a),
+              dawn:new THREE.Color(0xc27447) };
+const SUN = { base:new THREE.Color(0xfff2d8), warm:new THREE.Color(0xff9a5a) };
+function updateSky(nowMs){
+  const dayT = (nowMs/1000/DAY_LEN) % 1;
+  const ang = dayT * Math.PI*2, elev = Math.sin(ang);
+  sun.position.set(Math.cos(ang)*120, Math.max(elev,-0.3)*140, 40);
+  const dayF = clamp((elev-0.05)/0.30, 0, 1);          // night→day ramp
+  const dawnF = Math.max(0, 1-Math.abs(elev)/0.22);    // horizon glow
+  scene.background.copy(SKY.night).lerp(SKY.day, dayF).lerp(SKY.dawn, dawnF*0.65);
+  scene.fog.color.copy(scene.background);
+  sun.intensity = 0.25 + dayF*2.0;
+  sun.color.copy(SUN.base).lerp(SUN.warm, dawnF);
+  hemi.intensity = 0.35 + dayF*0.65;
+  return dayT;
+}
 
 const MAP = 128, SEG = 128;
 const tg = new THREE.PlaneGeometry(MAP, MAP, SEG, SEG);
@@ -522,6 +550,21 @@ function drawMinimap(){
   mctx.fillRect((player.x-GRID.x0)*cell-2,(player.z-GRID.z0)*cell-2,4,4);
 }
 
+/* systemic HUD: live readouts of the element grid + day clock (2 Hz) */
+const sys=document.getElementById('sys');
+let sysAcc=1;
+function updateSys(frameDt, dayT){
+  sysAcc+=frameDt; if (sysAcc<0.5) return; sysAcc=0;
+  let wmass=0, zap=0, tmax=0;
+  for (let i=0;i<NV;i++){ wmass+=water[i]; if(charge[i]>0.05)zap++; if(temp[i]>tmax)tmax=temp[i]; }
+  const hour=(6+dayT*24)%24, hh=Math.floor(hour), mm=Math.floor((hour-hh)*60);
+  const elev=Math.sin(dayT*Math.PI*2);
+  const phase = elev>0.12 ? 'روز' : elev<-0.12 ? 'شب' : (Math.cos(dayT*Math.PI*2)>0 ? 'سپیده‌دم' : 'غروب');
+  sys.innerHTML = `🕐 <b>${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}</b> — ${phase}<br>`
+    + `💧 جرم آب: ${wmass.toFixed(1)}<br>⚡ وکسل برق‌گرفته: ${zap}<br>`
+    + `🌡 بیشینهٔ دما: ${Math.round(tmax)}°`;
+}
+
 /* ============================================================
    Main loop — accumulator (Pillar 3.2) + 10 Hz element accumulator
    ============================================================ */
@@ -559,6 +602,7 @@ function frame(now){
   if(steps===MAXSUB) acc=0;
   elAcc+=frameDt; while(elAcc>=0.1){ tickElements(); elAcc-=0.1; }
   miniAcc+=frameDt; if (miniAcc>=0.1){ drawMinimap(); miniAcc=0; }
+  const dayT=updateSky(now); updateSys(frameDt, dayT);   // atmosphere + systemic HUD
 
   /* camera */
   const cx=player.x - Math.sin(camYaw)*camDist*Math.cos(camPitch);
