@@ -11,7 +11,9 @@
 https://cdn.jsdelivr.net/gh/artinclashplayerpro-sys/ai-lab@main/bedrock-playground/play.html
 ```
 
-**راه ۲:** فایل `play.html` را از GitHub دانلود کن و روی سیستم خودت باز کن (اینترنت لازم است؛ کتابخانه Three.js از CDN می‌آید).
+**راه ۲ (نسخهٔ دسکتاپ):** راهنمای ساخت exe ویندوزی با Electron در [DESKTOP.md](DESKTOP.md)
+
+**راه ۳:** فایل `play.html` را از GitHub دانلود کن و روی سیستم خودت باز کن (اینترنت لازم است؛ کتابخانه Three.js از CDN می‌آید).
 
 ## کنترل‌ها
 
