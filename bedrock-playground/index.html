@@ -34,7 +34,8 @@
   آب زیرِ برق گرم می‌شود (قرمز) — همان ماتریس برهم‌کنش سند فنی<br>
   🌗 چرخهٔ شبانه‌روز ۱۲۰ ثانیه — شاخص‌های سیستمی (آب/برق/حرارت) سمت چپ<br>
   ⛈ طوفان: برقِ آسمان خودش به آب می‌زند و باران، شبکهٔ آب را پر می‌کند<br>
-  🔊 صدای رویه‌ای (بدون فایل) — باران/باد محیطی، رعد، جرقه، پاشش، برخورد · <b>M</b>: بی‌صدا
+  🔊 صدای رویه‌ای (بدون فایل) — باران/باد محیطی، رعد، جرقه، پاشش، برخورد · <b>M</b>: بی‌صدا<br>
+  🌿🔥 گیاه کنار آب می‌روید؛ گرما/برق آتش می‌گیرد، آب خاموشش می‌کند و تبخیر می‌شود — صاعقهٔ طوفان روی علف خشک می‌افتد
 </div>
 <div id="msg"></div>
 <div id="touchUI" style="display:none">
@@ -233,6 +234,17 @@ for (let z=0;z<GRID.n;z++) for (let x=0;x<GRID.n;x++) {
 for (let dx=0;dx<2;dx++) for (let dz=0;dz<2;dz++)
   for (let y=8;y<12;y++) water[vidx(16+dx,y,16+dz)]=1.0;
 
+/* flora: growth stage 0..3 in the air voxel right above the ground surface.
+   Fire is a real element here: heat/charge ignites, water extinguishes+evaporates,
+   burning heats its voxel (which feeds the same diffusion field as bolts). */
+const plant=new Uint8Array(NV), burn=new Uint8Array(NV), burnAge=new Uint8Array(NV);
+const surfaceY=new Int8Array(GRID.n*GRID.n);
+for (let z=0;z<GRID.n;z++) for (let x=0;x<GRID.n;x++){
+  let sy=-1;
+  for (let y=GRID.h-1;y>=0;y--) if (solid[vidx(x,y,z)]) { sy=y; break; }
+  surfaceY[z*GRID.n+x]=sy;
+}
+
 /* element instanced rendering */
 const voxelGeo = new THREE.BoxGeometry(1,1,1);
 const voxelMat = new THREE.MeshLambertMaterial({transparent:true, opacity:0.85});
@@ -246,6 +258,14 @@ const dropMat = new THREE.MeshBasicMaterial({ color:0x9fc8ff, transparent:true, 
 const dropMesh = new THREE.InstancedMesh(dropGeo, dropMat, 512);
 dropMesh.count = 0; scene.add(dropMesh);
 const drops = [];
+
+/* flora render: stage-scaled blades, orange→charcoal while burning */
+const bladeGeo = new THREE.BoxGeometry(0.34, 1, 0.34);
+const bladeMat = new THREE.MeshLambertMaterial({ transparent:true, opacity:0.92 });
+const bladeMesh = new THREE.InstancedMesh(bladeGeo, bladeMat, 4096);
+bladeMesh.count = 0; scene.add(bladeMesh);
+const FIRE_COLD = new THREE.Color(1, 0.55, 0.1), FIRE_OLD = new THREE.Color(0.16, 0.12, 0.1);
+const PLANT_C = new THREE.Color(0.18, 0.62, 0.22);
 
 /* ============================================================
    Pillar 3.2 — fixed-timestep Verlet + CCD (sim/fixed_loop.hpp)
@@ -379,9 +399,60 @@ function tickWeather(){
   if (wMode===2 && slotHash(elTicks,101)/4294967296<0.12){
     const h=slotHash(elTicks,211);
     const gx=h%GRID.n, gz=(h>>>8)%GRID.n;
+    let hit=false;
     for (let y=GRID.h-1;y>=0;y--){                     // bolt hits water only
       const i=vidx(gx,y,gz);
-      if (water[i]>0.05){ publishElectrified(gx,y,gz,12); flashT=0.18; rumble(70,0.8,1.0); sfx.thunder(); break; }
+      if (water[i]>0.05){ publishElectrified(gx,y,gz,12); hit=true; break; }
+    }
+    if (hit){ flashT=0.18; rumble(70,0.8,1.0); sfx.thunder(); }
+    else {                                             // dry land: strike may torch grass
+      const sy=surfaceY[gz*GRID.n+gx];
+      if (sy>=0 && sy+1<GRID.h){
+        const i=vidx(gx,sy+1,gz);
+        if (plant[i] && slotHash(elTicks,313)/4294967296<0.5) burn[i]=1;
+      }
+    }
+  }
+}
+
+/* flora growth + fire propagation — closed systemic loop with water/heat */
+const FLORA = { growTicks:3, growRain:10, spreadP:0.25, burnTicks:24, igniteTemp:60, igniteCharge:0.15 };
+function tickFlora(){
+  const nGrow = wMode>0 ? FLORA.growRain : FLORA.growTicks;   // rain speeds growth
+  for (let k=0;k<nGrow;k++){
+    const h=slotHash(elTicks,701+k);
+    const gx=h%GRID.n, gz=(h>>>8)%GRID.n;
+    const sy=surfaceY[gz*GRID.n+gx];
+    if (sy<0 || sy+1>=GRID.h) continue;
+    const i=vidx(gx,sy+1,gz);
+    if (solid[i]||burn[i]||water[i]>0.05) continue;            // submerged: no growth
+    if (plant[i]<3){ plant[i]++; continue; }
+    if ((h>>>16)%3===0){                                       // mature: colonize a neighbor
+      const nx=gx+((h>>>18)%3)-1, nz=gz+((h>>>20)%3)-1;
+      if (nx<0||nx>=GRID.n||nz<0||nz>=GRID.n) continue;
+      const sy2=surfaceY[nz*GRID.n+nx];
+      if (sy2<0||sy2+1>=GRID.h) continue;
+      const j=vidx(nx,sy2+1,nz);
+      if (!solid[j]&&!burn[j]&&!plant[j]&&water[j]<=0.05) plant[j]=1;
+    }
+  }
+  for (let i=0;i<NV;i++){
+    if (plant[i] && !burn[i] && (temp[i]>FLORA.igniteTemp || charge[i]>FLORA.igniteCharge)) burn[i]=1;
+    if (!burn[i]) continue;
+    if (water[i]>0.05){                                        // water wins: douse + evaporate
+      burn[i]=0; burnAge[i]=0;
+      water[i]=Math.max(0,water[i]-0.2);
+      temp[i]=Math.min(temp[i]+30, ELE.maxTemp);
+      continue;
+    }
+    temp[i]=Math.min(temp[i]+45, ELE.maxTemp);                 // fire feeds the heat field
+    if (++burnAge[i]>FLORA.burnTicks){ burn[i]=0; burnAge[i]=0; plant[i]=0; continue; }
+    const x=i%GRID.n, y=Math.floor(i/GRID.n)%GRID.h, z=Math.floor(i/(GRID.n*GRID.h));
+    const nbs=[x>0?i-1:-1, x<GRID.n-1?i+1:-1,
+               z>0?i-GRID.n*GRID.h:-1, z<GRID.n-1?i+GRID.n*GRID.h:-1];
+    for (const n of nbs){
+      if (n<0 || !plant[n] || burn[n] || water[n]>0.05) continue;
+      if (slotHash(elTicks^i, 907+(n&1023))/4294967296 < FLORA.spreadP) burn[n]=1;
     }
   }
 }
@@ -402,6 +473,7 @@ function tickElements() {                                // 10 Hz, ordered
   temp.set(tempNext);    // Jacobi commit (double-buffer semantics, JS-tuned)
   flowWater();           // cellular water flow (the world is alive)
   tickWeather();         // deterministic rain + sky bolts (weather feeds the grid)
+  tickFlora();           // growth + fire (closed loop with water and heat)
   for (let i=0;i<NV;i++) if (charge[i]>0){ charge[i]*=ELE.chargeDecay; if(charge[i]<ELE.minCharge)charge[i]=0; }
   eventsBuf[evIdx^1].length=0;                           // clear drained
 }
@@ -664,14 +736,16 @@ const sys=document.getElementById('sys');
 let sysAcc=1;
 function updateSys(frameDt, dayT){
   sysAcc+=frameDt; if (sysAcc<0.5) return; sysAcc=0;
-  let wmass=0, zap=0, tmax=0;
-  for (let i=0;i<NV;i++){ wmass+=water[i]; if(charge[i]>0.05)zap++; if(temp[i]>tmax)tmax=temp[i]; }
+  let wmass=0, zap=0, tmax=0, pl=0, fr=0;
+  for (let i=0;i<NV;i++){ wmass+=water[i]; if(charge[i]>0.05)zap++; if(temp[i]>tmax)tmax=temp[i];
+                          if(plant[i])pl++; if(burn[i])fr++; }
   const hour=(6+dayT*24)%24, hh=Math.floor(hour), mm=Math.floor((hour-hh)*60);
   const elev=Math.sin(dayT*Math.PI*2);
   const phase = elev>0.12 ? 'روز' : elev<-0.12 ? 'شب' : (Math.cos(dayT*Math.PI*2)>0 ? 'سپیده‌دم' : 'غروب');
   sys.innerHTML = `🕐 <b>${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}</b> — ${phase} · ☔ ${['صاف','باران','طوفان'][wMode]}<br>`
     + `💧 جرم آب: ${wmass.toFixed(1)}<br>⚡ وکسل برق‌گرفته: ${zap}<br>`
-    + `🌡 بیشینهٔ دما: ${Math.round(tmax)}°`;
+    + `🌡 بیشینهٔ دما: ${Math.round(tmax)}°<br>`
+    + `🌿 گیاه: ${pl} · 🔥 آتش: ${fr}`;
 }
 
 /* ============================================================
@@ -740,6 +814,23 @@ function frame(now){
     dummy.updateMatrix(); dropMesh.setMatrixAt(dn++,dummy.matrix);
   }
   dropMesh.count=dn; dropMesh.instanceMatrix.needsUpdate=true;
+
+  /* flora voxels */
+  let bn=0;
+  for (let z=0;z<GRID.n && bn<4096;z++) for (let y=0;y<GRID.h && bn<4096;y++) for (let x=0;x<GRID.n && bn<4096;x++) {
+    const i=vidx(x,y,z);
+    if (!plant[i]) continue;
+    const stage=plant[i];
+    dummy.position.set(GRID.x0+x+0.5, y+0.5*(0.3+0.25*stage), GRID.z0+z+0.5);
+    dummy.scale.set(1, 0.3+0.25*stage, 1);
+    dummy.updateMatrix();
+    bladeMesh.setMatrixAt(bn,dummy.matrix);
+    if (burn[i]) vcol.copy(FIRE_COLD).lerp(FIRE_OLD, burnAge[i]/FLORA.burnTicks);
+    else vcol.copy(PLANT_C).multiplyScalar(0.7+0.15*stage);
+    bladeMesh.setColorAt(bn,vcol); bn++;
+  }
+  bladeMesh.count=bn; bladeMesh.instanceMatrix.needsUpdate=true;
+  if (bladeMesh.instanceColor) bladeMesh.instanceColor.needsUpdate=true;
 
   /* camera */
   const cx=player.x - Math.sin(camYaw)*camDist*Math.cos(camPitch);
