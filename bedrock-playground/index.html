@@ -35,7 +35,8 @@
   🌗 چرخهٔ شبانه‌روز ۱۲۰ ثانیه — شاخص‌های سیستمی (آب/برق/حرارت) سمت چپ<br>
   ⛈ طوفان: برقِ آسمان خودش به آب می‌زند و باران، شبکهٔ آب را پر می‌کند<br>
   🔊 صدای رویه‌ای (بدون فایل) — باران/باد محیطی، رعد، جرقه، پاشش، برخورد · <b>M</b>: بی‌صدا<br>
-  🌿🔥 گیاه کنار آب می‌روید؛ گرما/برق آتش می‌گیرد، آب خاموشش می‌کند و تبخیر می‌شود — صاعقهٔ طوفان روی علف خشک می‌افتد
+  🌿🔥 گیاه کنار آب می‌روید؛ گرما/برق آتش می‌گیرد، آب خاموشش می‌کند و تبخیر می‌شود — صاعقهٔ طوفان روی علف خشک می‌افتد<br>
+  💾 <b>K</b> ذخیرهٔ دنیا · 📂 <b>L</b> بارگذاری (localStorage مرورگر)
 </div>
 <div id="msg"></div>
 <div id="touchUI" style="display:none">
@@ -46,6 +47,10 @@
     <div class="tbtn" id="btnBolt">⚡ برق</div>
     <div class="tbtn" id="btnWater">💧 آب</div>
   </div>
+  <div id="btns2">
+    <div class="tbtn2" id="btnSave">💾</div>
+    <div class="tbtn2" id="btnLoad">📂</div>
+  </div>
 </div>
 <style>
   #touchUI{position:fixed;inset:0;pointer-events:none;z-index:10}
@@ -55,6 +60,12 @@
   #joyKnob{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;
            border-radius:50%;background:rgba(140,190,255,.45);border:2px solid rgba(200,225,255,.6)}
   #btns{position:absolute;bottom:34px;right:26px;display:flex;flex-direction:column;gap:12px}
+  #btns2{position:absolute;bottom:34px;left:170px;display:flex;gap:10px}
+  .tbtn2{width:54px;height:54px;border-radius:50%;background:rgba(255,255,255,.09);
+         border:2px solid rgba(170,220,255,.4);color:#cfe8ff;font-size:18px;display:flex;
+         align-items:center;justify-content:center;pointer-events:auto;touch-action:none;
+         user-select:none;-webkit-user-select:none}
+  .tbtn2:active{background:rgba(170,220,255,.25)}
   .tbtn{width:74px;height:74px;border-radius:50%;background:rgba(255,255,255,.09);
         border:2px solid rgba(255,220,140,.4);color:#ffe9b8;font-size:14px;display:flex;
         align-items:center;justify-content:center;pointer-events:auto;touch-action:none;
@@ -488,6 +499,8 @@ addEventListener('keydown',e=>{ keys[e.code]=true;
   initAudio();
   if (e.code==='KeyM'){ muted=!muted; if (master) master.gain.value=muted?0:0.6;
     msg(muted?'🔇 صدا خاموش شد':'🔊 صدا روشن شد'); }
+  if (e.code==='KeyK') saveWorld();
+  if (e.code==='KeyL') loadWorld();
   if(e.code==='Space')e.preventDefault(); });
 addEventListener('keyup',  e=>{ keys[e.code]=false; });
 let camYaw=0, camPitch=0.45, camDist=14, dragging=false, dragMoved=0, lx=0, ly=0;
@@ -581,6 +594,8 @@ function setupTouch(){
   tap('btnThrow',()=>{ if(throwCd<=0){ throwRock(); throwCd=0.30; } });
   tap('btnBolt', ()=>{ if(boltCd<=0){ castBoltNDC(0,-0.15); boltCd=0.80; } });
   tap('btnWater',()=>{ if(waterCd<=0){ castWaterNDC(0,-0.15); waterCd=0.40; } });
+  tap('btnSave',()=>saveWorld());
+  tap('btnLoad',()=>loadWorld());
   renderer.domElement.addEventListener('touchstart',e=>{
     for (const t of e.changedTouches)
       if (t.clientX>innerWidth*0.35 && camTouchId===null){ camTouchId=t.identifier; camTouchLX=t.clientX; camTouchLY=t.clientY; }
@@ -649,6 +664,49 @@ function castBoltScreen(cx,cy){
   castBoltNDC((cx/innerWidth)*2-1, -(cy/innerHeight)*2+1);
 }
 function queueJump(){ jumpQueued=true; }
+
+/* ============================================================
+   World persistence — full grid state into localStorage (K/L)
+   ============================================================ */
+function b64(view){
+  const u=new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  let s='';
+  for (let i=0;i<u.length;i+=8192) s+=String.fromCharCode.apply(null, u.subarray(i,Math.min(i+8192,u.length)));
+  return btoa(s);
+}
+function unb64(str, Type){
+  const s=atob(str), u=new Uint8Array(s.length);
+  for (let i=0;i<s.length;i++) u[i]=s.charCodeAt(i);
+  return new Type(u.buffer);
+}
+const WORLD_KEY='bedrock-world-v1';
+function saveWorld(){
+  try {
+    localStorage.setItem(WORLD_KEY, JSON.stringify({ v:1, elTicks,
+      player:{x:player.x, y:player.y, z:player.z},
+      water:b64(water), temp:b64(temp), charge:b64(charge),
+      plant:b64(plant), burn:b64(burn), burnAge:b64(burnAge) }));
+    msg('💾 دنیا ذخیره شد ('+elTicks+' تیک)');
+  } catch(e){ msg('⚠ ذخیره ناموفق: '+e.message); }
+}
+function loadWorld(){
+  let raw=null;
+  try { raw=localStorage.getItem(WORLD_KEY); } catch(e){}
+  if (!raw){ msg('هیچ دنیای ذخیره‌شده‌ای نیست'); return; }
+  try {
+    const d=JSON.parse(raw);
+    if (d.v!==1) throw new Error('نسخهٔ ذخیره ناشناخته');
+    water.set(unb64(d.water, Float32Array));
+    temp.set(unb64(d.temp, Float32Array));
+    charge.set(unb64(d.charge, Float32Array));
+    plant.set(unb64(d.plant, Uint8Array));
+    burn.set(unb64(d.burn, Uint8Array));
+    burnAge.set(unb64(d.burnAge, Uint8Array));
+    elTicks=d.elTicks;
+    player.x=d.player.x; player.y=d.player.y; player.z=d.player.z;
+    msg('📂 دنیا بارگذاری شد (تیک '+d.elTicks+')');
+  } catch(e){ msg('⚠ بارگذاری ناموفق: '+e.message); }
+}
 
 /* ============================================================
    Procedural audio — WebAudio only, zero assets (Pillar 5 mood)
