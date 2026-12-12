@@ -25,8 +25,8 @@ function createWindow () {
     title: 'BEDROCK Playground',
     webPreferences: { contextIsolation: true }
   });
-  win.loadFile('index.html');            // نسخهٔ آفلاین محلی
-  // win.loadURL('https://cdn.jsdelivr.net/gh/artinclashplayerpro-sys/ai-lab@main/bedrock-playground/index.html');
+  win.loadFile('play.html');            // نسخهٔ آفلاین محلی
+  // win.loadURL('https://cdn.jsdelivr.net/gh/artinclashplayerpro-sys/ai-lab@main/bedrock-playground/play.html');
 }
 
 app.whenReady().then(createWindow);
@@ -39,10 +39,10 @@ app.on('window-all-closed', () => app.quit());
 
 ```bat
 curl -L -o three.module.js https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js
-curl -L -o index.html https://cdn.jsdelivr.net/gh/artinclashplayerpro-sys/ai-lab@main/bedrock-playground/index.html
+curl -L -o play.html https://cdn.jsdelivr.net/gh/artinclashplayerpro-sys/ai-lab@main/bedrock-playground/play.html
 ```
 
-سپس در `index.html` فقط خط اول اسکریپت ماژول را عوض کنید (هر دو مسیر import را):
+سپس در `play.html` فقط خط اول اسکریپت ماژول را عوض کنید (هر دو مسیر import را):
 
 ```js
 // قبل:  THREE = await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
@@ -64,7 +64,7 @@ THREE = await import('./three.module.js');
   "build": {
     "appId": "ir.ailab.bedrock",
     "productName": "BEDROCK Playground",
-    "files": [ "main.js", "index.html", "three.module.js" ],
+    "files": [ "main.js", "play.html", "three.module.js" ],
     "win": { "target": "portable" }
   }
 }
