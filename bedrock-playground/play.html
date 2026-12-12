@@ -775,7 +775,7 @@ function saveWorld(){
   try {
     localStorage.setItem(WORLD_KEY, JSON.stringify({ v:1, seed:WORLD_SEED, elTicks,
       player:{x:player.x, y:player.y, z:player.z},
-      herd:herd.map(c=>[+c.x.toFixed(4), +c.z.toFixed(4), +c.thirst.toFixed(4), +c.heading.toFixed(6), c.mode]),
+      herd:herd.map(c=>[c.x, c.z, c.thirst, c.heading, c.mode]),   // full precision: bit-exact reload
       water:b64(water), temp:b64(temp), charge:b64(charge),
       plant:b64(plant), burn:b64(burn), burnAge:b64(burnAge) }));
     msg('💾 دنیا ذخیره شد ('+elTicks+' تیک)');
