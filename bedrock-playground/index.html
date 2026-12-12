@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BEDROCK Playground — منتقل شد</title>
-<meta http-equiv="refresh" content="0; url=play.html">
+<script>location.replace('play.html'+location.search+location.hash);</script>
+<meta http-equiv="refresh" content="1; url=play.html">
 <style>
   body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
        background:#0b0e14;color:#dfe6f3;font-family:Vazirmatn,Tahoma,sans-serif}
@@ -13,5 +14,6 @@
 </head>
 <body>
 <div>بازی به <a href="play.html">play.html</a> منتقل شد — اگر نگفتید، خودکار می‌روید…</div>
+<noscript><meta http-equiv="refresh" content="0; url=play.html"></noscript>
 </body>
 </html>

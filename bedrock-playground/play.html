@@ -400,7 +400,7 @@ function flowWater(){                                   // cellular settle (elem
    0 = clear · 1 = rain (mass input) · 2 = storm (rain + sky bolts)
    ============================================================ */
 const slotHash = (s, k) => {
-  let h = (0xC0FFEE ^ Math.imul(s, 0x85EBCA6B) ^ Math.imul(k, 0xC2B2AE35)) >>> 0;
+  let h = (0xC0FFEE ^ WORLD_SEED ^ Math.imul(s, 0x85EBCA6B) ^ Math.imul(k, 0xC2B2AE35)) >>> 0;
   h ^= h >>> 13; h = Math.imul(h, 0x27D4EB2F) >>> 0; h ^= h >>> 16;
   return h >>> 0;
 };
@@ -533,12 +533,14 @@ function tickHerd(){                                   // 10 Hz decisions
     if (fire && fireD<4){                              // flee
       c.mode=2; c.heading=Math.atan2(c.x-fire.x, c.z-fire.z);
     } else if (c.thirst>0.55 && waterCol){
+      let drank=false;
       if (waterD<1.2 && here>=0){                      // drink real mass
         for (let y=GRID.h-1;y>=0;y--){
           const i=vidx(gx,y,gz);
-          if (water[i]>0.05){ water[i]=Math.max(0, water[i]-HERD.drink); c.thirst=0; c.mode=3; break; }
+          if (water[i]>0.05){ water[i]=Math.max(0, water[i]-HERD.drink); c.thirst=0; c.mode=3; drank=true; break; }
         }
-      } else { c.mode=1; c.heading=Math.atan2(waterCol.x-c.x, waterCol.z-c.z); }
+      }
+      if (!drank){ c.mode=1; c.heading=Math.atan2(waterCol.x-c.x, waterCol.z-c.z); }   // keep wading in
     } else {
       c.mode=0;
       if (slotHash(elTicks,517+ci)/4294967296<0.2)
@@ -773,6 +775,7 @@ function saveWorld(){
   try {
     localStorage.setItem(WORLD_KEY, JSON.stringify({ v:1, seed:WORLD_SEED, elTicks,
       player:{x:player.x, y:player.y, z:player.z},
+      herd:herd.map(c=>[+c.x.toFixed(4), +c.z.toFixed(4), +c.thirst.toFixed(4), +c.heading.toFixed(6), c.mode]),
       water:b64(water), temp:b64(temp), charge:b64(charge),
       plant:b64(plant), burn:b64(burn), burnAge:b64(burnAge) }));
     msg('💾 دنیا ذخیره شد ('+elTicks+' تیک)');
@@ -792,6 +795,12 @@ function loadWorld(){
     plant.set(unb64(d.plant, Uint8Array));
     burn.set(unb64(d.burn, Uint8Array));
     burnAge.set(unb64(d.burnAge, Uint8Array));
+    if (Array.isArray(d.herd)){                            // herd snapshot (older saves: keep as-is)
+      herd.length=0;
+      for (const h of d.herd)
+        if (Array.isArray(h) && h.length===5)
+          herd.push({ x:h[0], z:h[1], thirst:h[2], heading:h[3], mode:h[4]|0 });
+    }
     elTicks=d.elTicks;
     player.x=d.player.x; player.y=d.player.y; player.z=d.player.z;
     msg('📂 دنیا بارگذاری شد (تیک '+d.elTicks+')');
