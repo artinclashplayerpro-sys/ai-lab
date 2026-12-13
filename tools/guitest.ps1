@@ -127,3 +127,26 @@ Set-Content -Path "$env:LOCALAPPDATA\RahVPN\split.txt" -Value @("mode=bypass", "
 $sp = Start-Process -FilePath .\VPN-Engine-v8.exe -ArgumentList '--split-ui' -PassThru; Start-Sleep 12; Shot '08-split-apps'
 Stop-Process -Id $sp.Id -Force -ErrorAction SilentlyContinue
 Get-Process aether, sing-box, psiphon-tunnel-core -ErrorAction SilentlyContinue | Stop-Process -Force
+
+# --- v0.10.6: هر حالت جداگانه (WireGuard=2، MASQUE=3): اتصال، ترافیک واقعی از تونل، قطع، اینترنت مستقیم ---
+Remove-Item "$env:LOCALAPPDATA\RahVPN\split.txt" -Force -ErrorAction SilentlyContinue
+foreach ($m in @(@{i=2; n='WireGuard'}, @{i=3; n='MASQUE'})) {
+  Set-Content -Path "$env:LOCALAPPDATA\RahVPN\settings.txt" -Value @("$($m.i)", "1", "") -Encoding utf8
+  $mp = Start-Process -FilePath .\VPN-Engine-v8.exe -PassThru; Start-Sleep 8
+  for ($k=0; $k -lt 3; $k++) { if (Press $mp.Id @('Yes','بله','OK')) { Start-Sleep 2 } }
+  $null = Press $mp.Id @('اتصال'); $tm = Get-Date; $ok = $false
+  while (((Get-Date) - $tm).TotalSeconds -lt 150) { Start-Sleep 4; if ((Badge $mp.Id) -eq '● متصل') { $ok = $true; break } }
+  $secs = [int]((Get-Date) - $tm).TotalSeconds
+  $methodLbl = ((All $mp.Id) | ForEach-Object { [W]::Text($_) } | Where-Object { $_ -in @('WireGuard','MASQUE','Psiphon','اتصال با NAT64','WARP در WARP') }) -join ','
+  $trace = if ($ok) { (curl.exe -4 -s -m 12 https://www.cloudflare.com/cdn-cgi/trace) -split "`n" | Select-String 'ip=|loc=|warp=' } else { '' }
+  Shot "09-mode-$($m.n)"
+  Log "MODE_TEST $($m.n) connected=$ok after ${secs}s method='$methodLbl' trace: $($trace -join ' ')"
+  if (-not $ok) { Dump $mp.Id; Log "  app.log tail: $((Get-Content "$env:LOCALAPPDATA\RahVPN\logs\app.log" -ErrorAction SilentlyContinue | Select-Object -Last 8) -join ' | ')" }
+  $null = Press $mp.Id @('قطع','لغو'); $td = Get-Date
+  while (((Get-Date) - $td).TotalSeconds -lt 60 -and -not ((Badge $mp.Id) -eq '● قطع')) { Start-Sleep 2 }
+  $net = (curl.exe -4 -s -m 8 https://icanhazip.com)
+  Log "MODE_TEST $($m.n) disconnect: internet_ok=$([bool]$net) ip='$("$net".Trim())' (direct=$directIp) after $([int]((Get-Date)-$td).TotalSeconds)s"
+  Stop-Process -Id $mp.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 3
+  Get-Process aether, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force
+}
+Get-ChildItem "$env:LOCALAPPDATA\RahVPN\logs" -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName shots\ -Force }

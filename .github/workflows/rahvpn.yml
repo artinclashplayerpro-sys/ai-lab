@@ -63,7 +63,7 @@ jobs:
       - name: GUI test (real app, click Connect, watchdog + dead-tunnel disconnect, screenshots)
         shell: pwsh
         continue-on-error: true
-        timeout-minutes: 22
+        timeout-minutes: 32
         run: ./tools/guitest.ps1
       - name: Package
         if: always()
