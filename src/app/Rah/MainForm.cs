@@ -128,7 +128,8 @@ internal sealed class MainForm : Form
 	// گزارش خطا به ورکر: حداکثر ۲۰ بار در هر اجرا و هر کد حداکثر یک بار در دقیقه
 	int reported; readonly System.Collections.Generic.Dictionary<string, DateTime> lastReport = new();
 	static readonly string SettingsFile = Path.Combine(Paths.Root, "settings.txt");
-	const int W = 380, HCompact = 720;
+	const int W = 380, HCompact = 640;
+	Form logWin;
 
 	internal MainForm()
 	{
@@ -209,25 +210,25 @@ internal sealed class MainForm : Form
 		Controls.Add(banner);
 
 		// ── وضعیت + دکمهٔ اصلی ──
-		badge = new Pill { Text = "● قطع", Font = Theme.F(9.5f, FontStyle.Bold), ForeColor = Theme.Red, Bounds = new Rectangle((W - 150) / 2, 76, 150, 28), UseMnemonic = false };
-		power = new PowerOrb { Text = "اتصال", Bounds = new Rectangle((W - 230) / 2, 112, 230, 230) };
+		badge = new Pill { Text = "● قطع", Font = Theme.F(9.5f, FontStyle.Bold), ForeColor = Theme.Red, Bounds = new Rectangle((W - 150) / 2, 70, 150, 26), UseMnemonic = false };
+		power = new PowerOrb { Text = "اتصال", Bounds = new Rectangle((W - 196) / 2, 102, 196, 196) };
 		power.Click += async (s, e) => await Toggle();
 		Controls.Add(power);
-		method = Lbl("", Theme.F(14f, FontStyle.Bold), Theme.Fg, 20, 344, W - 40, 30); method.TextAlign = ContentAlignment.MiddleCenter;
-		info = Lbl("برای اتصال روی دکمه بزنید", Theme.F(9f), Theme.Dim, 20, 374, W - 40, 20); info.TextAlign = ContentAlignment.MiddleCenter;
-		errLine = Lbl("", Theme.F(8.5f), Theme.Red, 20, 374, W - 40, 20); errLine.TextAlign = ContentAlignment.MiddleCenter; errLine.Visible = false;
+		method = Lbl("", Theme.F(13f, FontStyle.Bold), Theme.Fg, 20, 300, W - 40, 28); method.TextAlign = ContentAlignment.MiddleCenter;
+		info = Lbl("برای اتصال روی دکمه بزنید", Theme.F(9f), Theme.Dim, 20, 328, W - 40, 20); info.TextAlign = ContentAlignment.MiddleCenter;
+		errLine = Lbl("", Theme.F(8.5f), Theme.Red, 20, 328, W - 40, 20); errLine.TextAlign = ContentAlignment.MiddleCenter; errLine.Visible = false;
 		uptime = Lbl("", Theme.F(9f), Theme.Dim, 0, 0, 1, 1); uptime.Visible = false;
 		Controls.AddRange(new Control[] { badge, method, info, errLine });
 
 		// ── کارت آمار زنده: دانلود، آپلود، تاخیر ──
-		statsCard = new RoundPanel { Bounds = new Rectangle(18, 406, W - 36, 74), BackColor = Theme.Surface };
+		statsCard = new RoundPanel { Bounds = new Rectangle(18, 356, W - 36, 74), BackColor = Theme.Surface };
 		int cw = (W - 36 - 16) / 3;
 		stDown = new StatCell { Title = "دانلود", Icon = StatCell.Ico.Down, Bounds = new Rectangle(8, 8, cw, 58) };
 		stUp = new StatCell { Title = "آپلود", Icon = StatCell.Ico.Up, Bounds = new Rectangle(8 + cw, 8, cw, 58) };
 		stPing = new StatCell { Title = "تاخیر", Icon = StatCell.Ico.Ping, Bounds = new Rectangle(8 + 2 * cw, 8, cw, 58) };
 		statsCard.Controls.AddRange(new Control[] { stDown, stUp, stPing });
 		Controls.Add(statsCard);
-		infoCard = new RoundPanel { Bounds = new Rectangle(18, 488, W - 36, 62), BackColor = Theme.Surface };
+		infoCard = new RoundPanel { Bounds = new Rectangle(18, 438, W - 36, 62), BackColor = Theme.Surface };
 		int hw = (W - 36 - 16) / 2;
 		stExit = new StatCell { Title = "خروجی", Icon = StatCell.Ico.Globe, Bounds = new Rectangle(8, 6, hw, 50), Small = true };
 		stTime = new StatCell { Title = "مدت اتصال", Icon = StatCell.Ico.Clock, Bounds = new Rectangle(8 + hw, 6, hw, 50), Small = true };
@@ -236,7 +237,7 @@ internal sealed class MainForm : Form
 		ResetStats();
 
 		// ── انتخاب حالت با تراشه‌ها (کومبو پنهان فقط نگه‌دارندهٔ مقدار است) ──
-		modeLbl = Lbl("حالت اتصال", Theme.F(9f, FontStyle.Bold), Theme.Dim, 22, 562, 160, 20); Controls.Add(modeLbl);
+		modeLbl = Lbl("حالت اتصال", Theme.F(9f, FontStyle.Bold), Theme.Dim, 22, 508, 160, 20); Controls.Add(modeLbl);
 		mode = Combo(new Rectangle(0, 0, 10, 10)); mode.Visible = false;
 		mode.Items.AddRange(ModeNames);
 		Controls.Add(mode);
@@ -246,7 +247,7 @@ internal sealed class MainForm : Form
 		for (int k = 0; k < chipDefs.Length; k++)
 		{
 			var d = chipDefs[k];
-			var r = k < 3 ? new Rectangle(18 + k * (c3 + 8), 586, c3, 36) : new Rectangle(18 + (k - 3) * (c2 + 8), 630, c2, 36);
+			var r = k < 3 ? new Rectangle(18 + k * (c3 + 8), 530, c3, 34) : new Rectangle(18 + (k - 3) * (c2 + 8), 570, c2, 34);
 			var ch = new Chip { Text = d.T, Index = d.M, Bounds = r, Font = Theme.F(9.5f, FontStyle.Bold) };
 			ch.Click += (s, e) => { if (mode.Enabled) mode.SelectedIndex = ((Chip)s).Index; };
 			chips[k] = ch; Controls.Add(ch);
@@ -260,13 +261,12 @@ internal sealed class MainForm : Form
 		Controls.Add(region);
 
 		// ── پایین: جزئیات، تلگرام ──
-		details = new LinkLabel { Text = "نمایش جزئیات ▾", LinkColor = Theme.Dim, ActiveLinkColor = Theme.Fg, LinkBehavior = LinkBehavior.HoverUnderline, Font = Theme.F(9f), TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(20, 0, W - 40, 22) };
+		details = new LinkLabel { Text = "نمایش جزئیات", LinkColor = Theme.Dim, ActiveLinkColor = Theme.Fg, LinkBehavior = LinkBehavior.HoverUnderline, Font = Theme.F(9f), TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(W / 2, 0, W / 2 - 20, 22) };
 		details.LinkClicked += (s, e) => ToggleDetails();
 		Controls.Add(details);
 		logBox = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Theme.Surface, ForeColor = Theme.Dim,
-			Font = Theme.F(8.5f), Bounds = new Rectangle(24, 0, W - 48, 140), RightToLeft = RightToLeft.Yes, Visible = false };
-		Controls.Add(logBox);
-		about = new LinkLabel { Text = "کانال تلگرام راه", LinkColor = Theme.Accent, ActiveLinkColor = Theme.Fg, LinkBehavior = LinkBehavior.HoverUnderline, Font = Theme.F(9f), Bounds = new Rectangle(20, 0, W - 40, 22), TextAlign = ContentAlignment.MiddleCenter, Name = "about" };
+			Font = Theme.F(9f), Dock = DockStyle.Fill, RightToLeft = RightToLeft.Yes };
+		about = new LinkLabel { Text = "کانال تلگرام راه", LinkColor = Theme.Accent, ActiveLinkColor = Theme.Fg, LinkBehavior = LinkBehavior.HoverUnderline, Font = Theme.F(9f), Bounds = new Rectangle(20, 0, W / 2 - 20, 22), TextAlign = ContentAlignment.MiddleCenter, Name = "about" };
 		about.LinkClicked += (s, e) => { try { System.Diagnostics.Process.Start(Telegram); } catch { Clipboard.SetText(Telegram); } };
 		Controls.Add(about);
 		Layout2();
@@ -394,9 +394,22 @@ internal sealed class MainForm : Form
 
 	void ToggleDetails()
 	{
-		logBox.Visible = !logBox.Visible;
-		details.Text = logBox.Visible ? "پنهان کردن جزئیات ▴" : "نمایش جزئیات ▾";
-		Layout2();
+		// گزارش در پنجرهٔ جدا کنار برنامه، تا پنجرهٔ اصلی بلند نشود
+		if (logWin == null || logWin.IsDisposed)
+		{
+			logWin = new Form { Text = "راه — جزئیات", Owner = this, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+				Size = new Size(460, Height), MinimumSize = new Size(320, 240), RightToLeft = RightToLeft.Yes, RightToLeftLayout = true,
+				BackColor = Theme.Surface, Padding = new Padding(10), Icon = Icon, FormBorderStyle = FormBorderStyle.SizableToolWindow };
+			logWin.Controls.Add(logBox);
+			logWin.FormClosing += (s, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; logWin.Hide(); details.Text = "نمایش جزئیات"; } };
+			logWin.HandleCreated += (s, e) => Theme.TitleBar(logWin.Handle);
+		}
+		if (logWin.Visible) { logWin.Hide(); details.Text = "نمایش جزئیات"; return; }
+		var wa = Screen.FromControl(this).WorkingArea;
+		int x = Left - logWin.Width - 8; if (x < wa.Left) x = Math.Min(Right + 8, wa.Right - logWin.Width);
+		logWin.Location = new Point(x, Top); logWin.Height = Height; logWin.BackColor = Theme.Surface;
+		logWin.Show(this); details.Text = "پنهان کردن جزئیات";
+		logBox.SelectionStart = logBox.TextLength; logBox.ScrollToCaret();
 	}
 
 	/// <summary>چیدمان عمودی بخش پایین (بسته به Psiphon و جزئیات).</summary>
@@ -405,10 +418,10 @@ internal sealed class MainForm : Form
 		bool ps = region.Visible;
 		int y = chips[chips.Length - 1].Bottom + 10;
 		if (ps) { region.Top = y; y += region.Height + 10; }
-		details.Top = y; y += 26;
-		if (logBox.Visible) { logBox.Top = y; y += logBox.Height + 10; }
-		var about = Controls["about"]; about.Top = y; y += 30;
-		ClientSize = new Size(W, Math.Max(y + 8, HCompact));
+		details.Top = y; var about = Controls["about"]; about.Top = y; y += 30;
+		int h = Math.Max(y + 6, HCompact);
+		try { h = Math.Min(h, Screen.FromControl(this).WorkingArea.Height - 16); } catch { }
+		ClientSize = new Size(W, h);
 		Invalidate();
 	}
 
@@ -949,13 +962,13 @@ internal sealed class StatCell : Control
 		if (Small)
 		{
 			var tr = new Rectangle(0, ir.Y - 4, ir.X - 8, 18); var vr = new Rectangle(0, ir.Y + 13, ir.X - 8, 20);
-			TextRenderer.DrawText(g, Title, fT, tr, Theme.Dim, flags | TextFormatFlags.Right | TextFormatFlags.RightToLeft);
+			TextRenderer.DrawText(g, Title, fT, tr, Theme.Dim, TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.Right | TextFormatFlags.RightToLeft);
 			TextRenderer.DrawText(g, Value, fV, vr, Theme.Fg, flags | TextFormatFlags.Right);
 		}
 		else
 		{
 			TextRenderer.DrawText(g, Value, fV, new Rectangle(0, 30, Width, 18), Theme.Fg, flags | TextFormatFlags.HorizontalCenter);
-			TextRenderer.DrawText(g, Title, fT, new Rectangle(0, 46, Width, 14), Theme.Dim, flags | TextFormatFlags.HorizontalCenter);
+			TextRenderer.DrawText(g, Title, fT, new Rectangle(0, 45, Width, 16), Theme.Dim, TextFormatFlags.SingleLine | TextFormatFlags.HorizontalCenter | TextFormatFlags.RightToLeft);
 		}
 		fT.Dispose(); fV.Dispose();
 	}
