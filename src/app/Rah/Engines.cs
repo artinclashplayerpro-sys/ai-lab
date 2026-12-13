@@ -338,12 +338,13 @@ internal sealed class Tunnel : IDisposable
 		winner ??= fallback;
 		race.Cancel();
 		foreach (var c in all) if (c != winner) c.Dispose();
-		ct.ThrowIfCancellationRequested();
+		if (ct.IsCancellationRequested) { winner?.Dispose(); ct.ThrowIfCancellationRequested(); } // برنده هم جا نماند (E404)
 		return winner;
 	}
 
 	internal async Task<Trace> ConnectAsync(Mode mode, bool irDirect, IProgress<string> log, CancellationToken ct)
 	{
+		var beforeTask = Trace.DirectAsync(6000); // IP واقعی قبل از تونل؛ برای Psiphon که IP خروجی‌اش عوض می‌شود
 		active = await RaceAsync(mode, log, ct) ?? throw new RahException(Err.RaceFailed, "لاگ‌ها: " + Paths.Logs);
 		log.Report($"برنده: {active.Name} ({active.Title}) — راه‌اندازی تونل سراسری…");
 		string cfg = Path.Combine(Paths.Root, "sing-box.json");
@@ -360,11 +361,14 @@ internal sealed class Tunnel : IDisposable
 		}
 		if (!TunUp()) throw new RahException(Err.TunMissing, "اجرای برنامه به‌عنوان Administrator و وجود wintun.dll را بررسی کنید");
 		// تا وقتی ترافیک سیستم واقعاً از تونل نرود «متصل» اعلام نمی‌شود (جلوگیری از نشتی)
+		Trace before = null; try { before = await beforeTask; } catch { }
 		var sw = Stopwatch.StartNew(); Trace last = null;
 		while (sw.Elapsed.TotalSeconds < (active.Psiphon ? 60 : 25)) // Psiphon بعد از عوض شدن مسیرها دوباره وصل می‌شود
 		{
 			last = await Trace.DirectAsync(8000);
-			if (last != null && (last.Ip == active.Trace.Ip || (!active.Psiphon && last.IsWarp))
+			// Psiphon هر بار ممکن است از سرور دیگری خارج شود (E203 کاذب در 0.10.6)؛ کافی است IP با IP واقعی فرق کند
+			bool psOk = active.Psiphon && last != null && before != null && last.Ip != before.Ip;
+			if (last != null && (last.Ip == active.Trace.Ip || (!active.Psiphon && last.IsWarp) || psOk)
 				&& !(active.Foreign && string.Equals(last.Loc, "IR", StringComparison.OrdinalIgnoreCase)))
 				return last;
 			if (singBox.Exited) break;

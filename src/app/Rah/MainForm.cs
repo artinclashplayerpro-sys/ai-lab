@@ -282,7 +282,12 @@ internal sealed class MainForm : Form
 		remoteTimer.Tick += async (s, e) => await CheckRemote();
 		beatTimer.Tick += async (s, e) => await Beat();
 		Shown += async (s, e) => { remoteTimer.Start(); beatTimer.Start(); await CheckRemote(); await Beat(); };
-		FormClosing += (s, e) => { SaveSettings(); wantConnected = false; retryCts?.Cancel(); cts?.Cancel(); tunnel?.Dispose(null, false); };
+		FormClosing += (s, e) =>
+		{
+			SaveSettings(); wantConnected = false; retryCts?.Cancel(); cts?.Cancel(); tunnel?.Dispose(null, false);
+			// بستن وسط «در حال اتصال»: موتورهای مسابقه هنوز تونل ندارند؛ همین‌جا بسته شوند تا بار بعد E404 نشود
+			try { if (Proc.KillStrays() > 0) { System.Threading.Thread.Sleep(300); Proc.KillStrays(); NetFix.Cleanup(false); } } catch { }
+		};
 	}
 
 	ComboBox Combo(Rectangle r)
