@@ -93,7 +93,7 @@ internal static class Theme
 
 internal sealed class MainForm : Form
 {
-	internal const string Version = "0.10.9";
+	internal const string Version = "0.10.6";
 	const string Telegram = "https://t.me/rahvpnconnect";
 	static readonly string[] ModeNames = { "خودکار — بهترین روش", "خروجی غیرایرانی (NAT64 / Psiphon)", "WireGuard — سریع", "MASQUE — پایدار", "Psiphon" };
 
