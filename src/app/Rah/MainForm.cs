@@ -733,9 +733,8 @@ internal sealed class ThemeToggle : Button
 		int cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
 		if (moon)
 		{
-			using var path = new GraphicsPath();
-			var a = new Rectangle(cx - 6, cy - 6, 12, 12);
-			using var rg = new Region(a); using var cut = new GraphicsPath(); cut.AddEllipse(cx - 2, cy - 9, 12, 12); rg.Exclude(cut);
+			using var path = new GraphicsPath(); path.AddEllipse(cx - 7, cy - 7, 14, 14);
+			using var rg = new Region(path); using var cut = new GraphicsPath(); cut.AddEllipse(cx - 2, cy - 10, 13, 13); rg.Exclude(cut);
 			using var b = new SolidBrush(c); g.FillRegion(b, rg);
 		}
 		else
