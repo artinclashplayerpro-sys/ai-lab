@@ -93,6 +93,16 @@ internal static class Remote
 		try { using var r = await http.PostAsync(worker.TrimEnd('/') + "/api/v1/heartbeat", new StringContent(json, Encoding.UTF8, "application/json")); } catch { }
 	}
 
+	/// <summary>گزارش کد خطا به ورکر: POST {worker}/api/v1/errors (بدون IP یا اطلاعات شخصی؛ فقط کد، نسخه، روش و جزئیات کوتاه)</summary>
+	internal static async Task ReportErrorAsync(string worker, string code, string detail, string mode, string method)
+	{
+		if (string.IsNullOrEmpty(worker) || !worker.StartsWith("https://")) return;
+		static string E(string x) => (x ?? "").Replace("\\", "/").Replace("\"", "'").Replace("\r", " ").Replace("\n", " ");
+		string d = E(detail); if (d.Length > 160) d = d.Substring(0, 160);
+		string json = $"{{\"clientId\":\"{ClientId()}\",\"code\":\"{E(code)}\",\"detail\":\"{d}\",\"mode\":\"{E(mode)}\",\"method\":\"{E(method)}\",\"version\":\"{MainForm.Version}\",\"os\":\"{E(Environment.OSVersion.VersionString)}\",\"sentAt\":{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}}}";
+		try { using var r = await http.PostAsync(worker.TrimEnd('/') + "/api/v1/errors", new StringContent(json, Encoding.UTF8, "application/json")); } catch { }
+	}
+
 	static string ClientId()
 	{
 		string f = Path.Combine(Paths.Root, "client-id");

@@ -6,12 +6,27 @@ namespace Rah;
 /// پیکربندی sing-box 1.12+ : TUN سراسری → SOCKS موتور برنده؛ .ir و شبکهٔ محلی مستقیم.</summary>
 internal static class SingBoxConfig
 {
+	/// <summary>پوشهٔ قواعد ایران (geoip-ir.srs و geosite-ir.srs از Chocolate4U/Iran-sing-box-rules)؛ null یعنی فقط پسوند .ir</summary>
+	internal static string RuleDir;
+	static string Esc(string p) => p.Replace("\\", "/").Replace("\"", "");
+
 	internal static string Build(int socksPort, bool irDirect, string selfExe = "VPN-Engine-v8.exe", string[] apps = null, string[] doms = null, bool onlyMode = false)
 	{
 		string ir = "[\"ir\", \"xn--mgba3a4f16a\"]";
+		// v0.10.6: سایت‌های ایرانی با دامنهٔ .com/.net (دیجی‌کالا، آپارات، اسنپ، بانک‌ها…) و IPهای ایران هم مستقیم
+		string geoip = RuleDir != null ? System.IO.Path.Combine(RuleDir, "geoip-ir.srs") : null;
+		string geosite = RuleDir != null ? System.IO.Path.Combine(RuleDir, "geosite-ir.srs") : null;
+		bool hasIp = irDirect && geoip != null && System.IO.File.Exists(geoip);
+		bool hasSite = irDirect && geosite != null && System.IO.File.Exists(geosite);
+		var sets = new System.Collections.Generic.List<string>();
+		if (hasSite) sets.Add($"{{ \"type\": \"local\", \"tag\": \"geosite-ir\", \"format\": \"binary\", \"path\": \"{Esc(geosite)}\" }}");
+		if (hasIp) sets.Add($"{{ \"type\": \"local\", \"tag\": \"geoip-ir\", \"format\": \"binary\", \"path\": \"{Esc(geoip)}\" }}");
+		string ruleSets = sets.Count > 0 ? ",\n    \"rule_set\": [" + string.Join(", ", sets) + "]" : "";
 		string procs = "[\"aether.exe\", \"sing-box.exe\", \"psiphon-tunnel-core.exe\"]";
-		string irDns = irDirect ? $"{{ \"domain_suffix\": {ir}, \"server\": \"dns-direct\" }}" : "";
-		string irRoute = irDirect ? $",\n      {{ \"domain_suffix\": {ir}, \"outbound\": \"direct\" }}" : "";
+		string irDns = irDirect ? $"{{ \"domain_suffix\": {ir}, \"server\": \"dns-direct\" }}" + (hasSite ? ", { \"rule_set\": \"geosite-ir\", \"server\": \"dns-direct\" }" : "") : "";
+		string irRoute = irDirect ? $",\n      {{ \"domain_suffix\": {ir}, \"outbound\": \"direct\" }}"
+			+ (hasSite ? ",\n      { \"rule_set\": \"geosite-ir\", \"outbound\": \"direct\" }" : "")
+			+ (hasIp ? ",\n      { \"rule_set\": \"geoip-ir\", \"outbound\": \"direct\" }" : "") : "";
 		// جداسازی تونل: خود برنامه همیشه از تونل می‌رود تا بررسی خروجی درست بماند
 		apps ??= new string[0]; doms ??= new string[0];
 		string J(string[] l) => "[" + string.Join(", ", l.Select(x => "\"" + x.Replace("\\", "").Replace("\"", "") + "\"")) + "]";
@@ -56,7 +71,7 @@ internal static class SingBoxConfig
       { "ip_is_private": true, "outbound": "direct" }{{splitRoute}}{{irRoute}}
     ],
     "final": "{{(only ? "direct" : "proxy")}}",
-    "auto_detect_interface": true,
+    "auto_detect_interface": true{{ruleSets}},
     "default_domain_resolver": "dns-local"
   }
 }

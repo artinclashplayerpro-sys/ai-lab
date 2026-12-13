@@ -38,7 +38,7 @@ internal sealed class Proc : IDisposable
 	[DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(IntPtr h, bool add);
 	[DllImport("kernel32.dll")] static extern bool GenerateConsoleCtrlEvent(uint ev, uint group);
 	static readonly object ctrlLock = new object();
-	/// <summary>بستن مؤدبانه با Ctrl+C تا sing-box مسیرها، DNS و آداپتور TUN را خودش پاک کند؛ بعد از ۵ ثانیه بستن اجباری.</summary>
+	/// <summary>بستن مؤدبانه با Ctrl+C تا sing-box مسیرها، DNS و آداپتور TUN را خودش پاک کند؛ بعد از ۸ ثانیه بستن اجباری.</summary>
 	internal void StopGracefully()
 	{
 		try
@@ -51,7 +51,7 @@ internal sealed class Proc : IDisposable
 				{
 					SetConsoleCtrlHandler(IntPtr.Zero, true);
 					GenerateConsoleCtrlEvent(0, 0);
-					p.WaitForExit(5000);
+					p.WaitForExit(8000);
 					FreeConsole();
 					SetConsoleCtrlHandler(IntPtr.Zero, false);
 				}
@@ -72,11 +72,13 @@ internal sealed class Proc : IDisposable
 		try { using var k = Process.Start(new ProcessStartInfo("taskkill", $"/PID {pid} /T /F") { UseShellExecute = false, CreateNoWindow = true }); k.WaitForExit(5000); } catch { }
 	}
 	/// <summary>پردازش‌های جامانده از اجرای قبلی (مثلاً بعد از کرش) که از پوشهٔ engines ما اجرا شده‌اند.</summary>
-	internal static void KillStrays()
+	internal static int KillStrays()
 	{
+		int k = 0;
 		foreach (var n in new[] { "sing-box", "psiphon-tunnel-core", "aether" })
 			foreach (var x in Process.GetProcessesByName(n))
-				try { if (x.MainModule.FileName.StartsWith(Paths.Engine(""), StringComparison.OrdinalIgnoreCase)) { x.Kill(); x.WaitForExit(3000); } } catch { } finally { x.Dispose(); }
+				try { if (x.MainModule.FileName.StartsWith(Paths.Engine(""), StringComparison.OrdinalIgnoreCase)) { x.Kill(); x.WaitForExit(3000); k++; } } catch { } finally { x.Dispose(); }
+		return k;
 	}
 }
 
@@ -165,7 +167,8 @@ internal sealed class Candidate : IDisposable
 		Name = name; Port = port; this.delay = delay;
 		Psiphon = name.Contains("psiphon");
 		Nat64 = name.Contains("nat64");
-		Foreign = Psiphon || Nat64 || name is "gool" or "mim" or "gool-classic";
+		// v0.10.6: gool/mim/gool-classic «WARP روی WARP» هستند و کلادفلر به کاربر ایرانی خروجی ایران می‌دهد؛ پس «خارجی» نیستند.
+		Foreign = Psiphon || Nat64;
 		string id = Path.Combine(Paths.Root, "id", name);
 		Directory.CreateDirectory(id);
 		// با --psiphon پروکسی خروجی خارجی روی --psiphon-bind است؛ تونل خود aether روی پورت دیگر
@@ -174,7 +177,7 @@ internal sealed class Candidate : IDisposable
 		this.args = $"{args} --bind 127.0.0.1:{(chained ? port + 10 : port)} --scan turbo {(Nat64 ? "-6" : "-4")} --quick-reconnect --fragment --config \"{id}\\aether.toml\" --masque-config \"{id}\\aether-masque.toml\"";
 	}
 
-	internal string Title => Psiphon ? "Psiphon" : Foreign ? "اتصال با NAT64" : Name == "wg" ? "WireGuard" : "MASQUE";
+	internal string Title => Psiphon ? "Psiphon" : Nat64 ? "اتصال با NAT64" : Name == "wg" ? "WireGuard" : Name.StartsWith("gool") || Name == "mim" ? "WARP در WARP" : "MASQUE";
 
 	/// <summary>کاندیداهای یک حالت انتخابی.</summary>
 	/// <summary>کشور خروجی Psiphon (کد دوحرفی) یا null برای خودکار؛ فقط در حالت Psiphon.</summary>
@@ -188,9 +191,10 @@ internal sealed class Candidate : IDisposable
 		var l = new List<Candidate>();
 		void A(Mode[] ms, string n, string a, int port, int d) { if (ms.Contains(m)) l.Add(new Candidate(n, a, port, d)); }
 		var auto = Mode.Auto; var fo = Mode.Foreign;
-		A(new[] { auto, fo }, "gool", "--gool", 10811, 0);
-		A(new[] { auto, fo }, "mim", "--mim --h2", 10814, 0);
-		A(new[] { auto, fo }, "gool-classic", "--gool-classic", 10815, 0);
+		// فقط رفع فیلتر (خروجی معمولاً ایران)؛ در حالت «خروجی غیرایرانی» اجرا نمی‌شوند چون آنجا همیشه رد می‌شدند
+		A(new[] { auto }, "gool", "--gool", 10811, 0);
+		A(new[] { auto }, "mim", "--mim --h2", 10814, 0);
+		A(new[] { auto }, "gool-classic", "--gool-classic", 10815, 0);
 		// NAT64 عمومی (nat64.net): از IPv6 به اندپوینت IPv4 کلادفلر؛ کلادفلر IP سرور NAT64 (اروپا) را می‌بیند، پس خروجی ایران نیست.
 		// فقط اگر اینترنت شما IPv6 داشته باشد. ترافیک داخل WARP رمز شده است و NAT64 فقط بستهٔ رمزشده می‌بیند.
 		int np = 10830;
@@ -206,8 +210,9 @@ internal sealed class Candidate : IDisposable
 		if (hasPs)
 		{
 			// خروجی واقعاً خارجی (نه IP ایرانیِ WARP): aether → warp → psiphon → اینترنت
-			A(new[] { auto, Mode.Psiphon }, "warp-psiphon", $"--masque --h2 --psiphon {pb}", 10816, 0);
-			A(new[] { auto, Mode.Psiphon }, "wg-psiphon", $"--wg --psiphon {pb}", 10819, 0);      // WireGuard در ایران سریع وصل می‌شود
+			// در حالت «خروجی غیرایرانی» هم: اگر NAT64 وصل نشد، WARP+Psiphon خروجی خارجی می‌دهد
+			A(new[] { auto, fo, Mode.Psiphon }, "warp-psiphon", $"--masque --h2 --psiphon {pb}", 10816, 0);
+			A(new[] { auto, fo, Mode.Psiphon }, "wg-psiphon", $"--wg --psiphon {pb}", 10819, 0);      // WireGuard در ایران سریع وصل می‌شود
 			A(new[] { auto, Mode.Psiphon }, "psiphon", $"--psiphon-only {pb}", 10817, 0);
 			A(new[] { auto, Mode.Psiphon }, "psiphon-cdn", $"--psiphon-only --psiphon-mode cdn {pb}", 10820, 0); // فقط meek پشت CDN
 		}
@@ -229,7 +234,7 @@ internal sealed class Candidate : IDisposable
 				if (proc.Exited)
 				{
 					// Psiphon بار اول فهرست سرورها را می‌گیرد و گاهی زود می‌بندد؛ دوباره امتحان کن
-					if (!Psiphon || ++restarts > 3) { Why = "موتور بسته شد"; return false; }
+					if (!Psiphon || ++restarts > 3) { Why = $"[{Err.EngineExited}] موتور بسته شد (لاگ aether-{Name}.log)"; return false; }
 					Stage = $"تلاش دوباره {restarts}";
 					proc.Dispose(); await Task.Delay(1000, ct);
 					proc = new Proc(Paths.Engine("aether.exe"), args, "aether-" + Name);
@@ -242,7 +247,7 @@ internal sealed class Candidate : IDisposable
 				if ((Foreign || Psiphon) && string.Equals(t.Loc, "IR", StringComparison.OrdinalIgnoreCase))
 				{
 					Stage = "خروجی ایران";
-					if (++irHits >= 3) { Why = "خروجی ایران بود (برای تحریم رد شد)"; return false; }
+					if (++irHits >= 3) { Why = $"[{Err.ExitIran}] خروجی ایران بود (برای تحریم رد شد)"; return false; }
 					continue;
 				}
 				Trace = t; Took = sw.Elapsed; return true;
@@ -252,6 +257,8 @@ internal sealed class Candidate : IDisposable
 		return false;
 	}
 
+	/// <summary>موتور این روش (بعد از برنده شدن) هنوز زنده است؟</summary>
+	internal bool EngineAlive => proc != null && !proc.Exited;
 	public void Dispose() => proc?.Dispose();
 }
 
@@ -262,7 +269,7 @@ internal sealed class Tunnel : IDisposable
 {
 	Candidate active; Proc singBox;
 	internal Candidate Active => active;
-	internal bool Alive => active != null && singBox != null && !singBox.Exited;
+	internal bool Alive => ProcessHealth() == null;
 
 	/// <summary>
 	/// همهٔ روش‌ها هم‌زمان؛ «رفع فیلتر و تحریم کامل» برتری دارد: اگر روش دیگری زودتر وصل شد،
@@ -282,10 +289,15 @@ internal sealed class Tunnel : IDisposable
 	}
 	internal async Task<Candidate> RaceAsync(Mode mode, IProgress<string> log, CancellationToken ct)
 	{
-		Proc.KillStrays();
+		int strays = Proc.KillStrays();
+		if (strays > 0) log.Report(Err.Note(Err.StraysKilled, $"{strays} پردازش"));
+		if (!File.Exists(Paths.Engine("aether.exe"))) throw new RahException(Err.EngineMissing, "aether.exe");
+		if (!File.Exists(Paths.Engine("sing-box.exe"))) throw new RahException(Err.EngineMissing, "sing-box.exe");
 		var all = Candidate.For(mode);
+		if (all.Count == 0)
+			throw new RahException(mode == Mode.Psiphon ? Err.PsiphonMissing : Err.NoCandidates, mode.ToString());
 		if (all.Any(c => c.Nat64) && !HasIPv6())
-			log.Report("⚠ این اینترنت IPv6 عمومی ندارد؛ روش‌های NAT64 احتمالاً وصل نمی‌شوند (اینترنت همراه معمولاً IPv6 دارد).");
+			log.Report("⚠ " + Err.Note(Err.NoIPv6, "روش‌های NAT64 احتمالاً وصل نمی‌شوند (اینترنت همراه معمولاً IPv6 دارد)"));
 		log.Report($"اجرای هم‌زمان {all.Count} روش: {string.Join("، ", all.Select(c => c.Name))}");
 		using var race = CancellationTokenSource.CreateLinkedTokenSource(ct);
 		var tasks = all.ToDictionary(c => c.RunAsync(race.Token), c => c);
@@ -305,7 +317,7 @@ internal sealed class Tunnel : IDisposable
 			}
 			if (done == wait)
 			{
-				if (fallback == null) log.Report("زمان ۹۰ ثانیه تمام شد؛ این روش‌ها روی اینترنت شما وصل نشدند: " + string.Join("، ", pending.Select(t => tasks[t].Name)));
+				if (fallback == null) log.Report($"[{Err.RaceFailed}] زمان ۹۰ ثانیه تمام شد؛ این روش‌ها روی اینترنت شما وصل نشدند: " + string.Join("، ", pending.Select(t => tasks[t].Name)));
 				break;
 			}
 			var dt = (Task<bool>)done;
@@ -332,17 +344,21 @@ internal sealed class Tunnel : IDisposable
 
 	internal async Task<Trace> ConnectAsync(Mode mode, bool irDirect, IProgress<string> log, CancellationToken ct)
 	{
-		active = await RaceAsync(mode, log, ct) ?? throw new Exception("هیچ روشی وصل نشد. لاگ‌ها: " + Paths.Logs);
+		active = await RaceAsync(mode, log, ct) ?? throw new RahException(Err.RaceFailed, "لاگ‌ها: " + Paths.Logs);
 		log.Report($"برنده: {active.Name} ({active.Title}) — راه‌اندازی تونل سراسری…");
 		string cfg = Path.Combine(Paths.Root, "sing-box.json");
-		File.WriteAllText(cfg, SingBoxConfig.Build(active.Port, irDirect, System.IO.Path.GetFileName(System.Windows.Forms.Application.ExecutablePath), Split.Apps.ToArray(), Split.Domains.ToArray(), Split.OnlyMode), new UTF8Encoding(false));
+		SingBoxConfig.RuleDir = Paths.Engines;
+		if (irDirect && !(File.Exists(Paths.Engine("geoip-ir.srs")) && File.Exists(Paths.Engine("geosite-ir.srs"))))
+			log.Report("⚠ " + Err.Note(Err.RulesMissing, "فقط دامنه‌های .ir مستقیم می‌روند"));
+		try { File.WriteAllText(cfg, SingBoxConfig.Build(active.Port, irDirect, System.IO.Path.GetFileName(System.Windows.Forms.Application.ExecutablePath), Split.Apps.ToArray(), Split.Domains.ToArray(), Split.OnlyMode), new UTF8Encoding(false)); }
+		catch (Exception ex) { throw new RahException(Err.ConfigWrite, ex.Message); }
 		singBox = new Proc(Paths.Engine("sing-box.exe"), $"run -c \"{cfg}\"", "sing-box");
 		for (int i = 0; i < 40 && !TunUp(); i++)
 		{
-			if (singBox.Exited) throw new Exception("sing-box بسته شد؛ لاگ: " + Path.Combine(Paths.Logs, "sing-box.log"));
+			if (singBox.Exited) throw new RahException(Err.SingBoxExited, LastLines("sing-box", 2) + " — لاگ: " + Path.Combine(Paths.Logs, "sing-box.log"));
 			await Task.Delay(500, ct);
 		}
-		if (!TunUp()) throw new Exception("کارت شبکهٔ مجازی RahVPN ساخته نشد.");
+		if (!TunUp()) throw new RahException(Err.TunMissing, "اجرای برنامه به‌عنوان Administrator و وجود wintun.dll را بررسی کنید");
 		// تا وقتی ترافیک سیستم واقعاً از تونل نرود «متصل» اعلام نمی‌شود (جلوگیری از نشتی)
 		var sw = Stopwatch.StartNew(); Trace last = null;
 		while (sw.Elapsed.TotalSeconds < (active.Psiphon ? 60 : 25)) // Psiphon بعد از عوض شدن مسیرها دوباره وصل می‌شود
@@ -354,36 +370,163 @@ internal sealed class Tunnel : IDisposable
 			if (singBox.Exited) break;
 			await Task.Delay(1500, ct);
 		}
-		throw new Exception($"ترافیک سیستم از تونل عبور نکرد (خروجی {last?.Loc}/{last?.Colo} warp={last?.Warp}). برنامهٔ VPN/پروکسی دیگر را ببندید. لاگ: " + Path.Combine(Paths.Logs, "sing-box.log"));
+		if (singBox.Exited) throw new RahException(Err.SingBoxExited, LastLines("sing-box", 2));
+		throw new RahException(Err.NoSystemTraffic, $"خروجی {last?.Loc ?? "?"}/{last?.Colo ?? "?"} warp={last?.Warp ?? "?"}؛ VPN/پروکسی دیگر را ببندید");
+	}
+
+	/// <summary>آخرین خط‌های غیرخالی لاگ یک موتور (برای جزئیات کد خطا).</summary>
+	internal static string LastLines(string name, int n)
+	{
+		try
+		{
+			string f = Path.Combine(Paths.Logs, name + ".log");
+			using var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+			using var r = new StreamReader(fs);
+			var l = r.ReadToEnd().Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+			return string.Join(" | ", l.Skip(Math.Max(0, l.Count - n))).Replace("\r", "");
+		}
+		catch { return ""; }
+	}
+
+	/// <summary>سلامت پردازش‌ها؛ null یعنی سالم، وگرنه کد خطا.</summary>
+	internal string ProcessHealth()
+	{
+		if (active == null || singBox == null) return Err.SingBoxDied;
+		if (singBox.Exited) return Err.SingBoxDied;
+		if (!active.EngineAlive) return Err.EngineDied;
+		return null;
+	}
+
+	/// <summary>آیا داده واقعاً از تونل رد می‌شود؟ (درخواست واقعی از خود برنامه که همیشه از تونل می‌رود)</summary>
+	internal static async Task<bool> PassesDataAsync()
+	{
+		if (await Trace.DirectAsync(7000) != null) return true;
+		// دومین مقصد مستقل (اگر فقط کلادفلر مشکل داشت، تونل را مرده حساب نکن)
+		try
+		{
+			using var h = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(7) };
+			h.DefaultRequestHeaders.ConnectionClose = true;
+			using var r = await h.GetAsync("http://www.gstatic.com/generate_204?r=" + Environment.TickCount);
+			return (int)r.StatusCode == 204 || r.IsSuccessStatusCode;
+		}
+		catch { return false; }
 	}
 
 	static bool TunUp() => NetworkInterface.GetAllNetworkInterfaces().Any(n => n.Name.IndexOf("RahVPN", StringComparison.OrdinalIgnoreCase) >= 0 && n.OperationalStatus == OperationalStatus.Up);
 
-	public void Dispose()
+	/// <summary>قطع کامل. اول sing-box (تا مسیرها و TUN را خودش پاک کند)، بعد موتور، بعد پاک‌سازی و آزمون اینترنت مستقیم.</summary>
+	/// <param name="repair">false هنگام بستن برنامه: فقط پاک‌سازی سبک، بدون ری‌استارت کارت شبکه</param>
+	internal void Dispose(IProgress<string> log, bool repair = true)
 	{
 		bool had = singBox != null;
 		singBox?.StopGracefully(); singBox = null;
 		active?.Dispose(); active = null;
-		if (had) NetFix.Cleanup(false);
+		if (!had) return;
+		if (repair) NetFix.AfterDisconnect(log); else NetFix.Cleanup(false, log);
 	}
+	public void Dispose() => Dispose(null);
 }
 
-/// <summary>پاک‌سازی شبکه بعد از قطع یا کرش: مسیرهای جامانده روی RahVPN، کش DNS و کش مسیر ویندوز.</summary>
+/// <summary>
+/// پاک‌سازی شبکه بعد از قطع یا کرش (v0.10.6).
+/// باگ 0.10.5: اگر تونل داده رد نمی‌کرد و قطع می‌شد، sing-box به Ctrl+C جواب نمی‌داد، کشته می‌شد و کارت RahVPN
+/// با مسیرهای پیش‌فرض و DNS خودش جا می‌ماند؛ «ترمیم اینترنت» فقط مسیرها را پاک می‌کرد و تنها راه، ریستارت بود.
+/// حالا: ۱) مسیرها + NRPT + DNS ۲) حذف کارت جامانده (pnputil) ۳) آزمون اینترنت مستقیم ۴) در صورت نیاز راه‌اندازی دوبارهٔ کارت فیزیکی.
+/// </summary>
 internal static class NetFix
 {
-	internal static void Cleanup(bool full)
+	/// <summary>بعد از هر قطع: پاک‌سازی سبک، و اگر اینترنت برنگشت، مرحله‌های عمیق‌تر.</summary>
+	internal static void AfterDisconnect(IProgress<string> log)
 	{
-		if (full) Proc.KillStrays();
-		Run("powershell", "-NoProfile -NonInteractive -Command \"Get-NetRoute -InterfaceAlias 'RahVPN*' -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue; "
-			+ "Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Where-Object { $_.Comment -like '*sing-box*' } | Remove-DnsClientNrptRule -Force -ErrorAction SilentlyContinue\"");
+		Cleanup(false, log);
+		if (Probe()) return;
+		log?.Report(Err.Note(Err.NetNotRestored, "مرحلهٔ عمیق‌تر ترمیم…"));
+		Deep(log);
+	}
+
+	/// <summary>full = دکمهٔ «ترمیم اینترنت سیستم» (موتورهای جامانده، پروکسی WinHTTP، و همیشه مرحلهٔ عمیق اگر لازم شد).</summary>
+	internal static void Cleanup(bool full, IProgress<string> log = null)
+	{
+		if (full) { int k = Proc.KillStrays(); if (k > 0) log?.Report(Err.Note(Err.StraysKilled, $"{k} پردازش")); }
+		// مسیرهای جامانده (IPv4 و IPv6)، قواعد NRPT که sing-box برای DNS می‌سازد، و کش DNS
+		Ps("Get-NetRoute -InterfaceAlias 'RahVPN*' -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue; "
+			+ "Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Where-Object { $_.Comment -like '*sing-box*' -or $_.Comment -like '*RahVPN*' } | Remove-DnsClientNrptRule -Force -ErrorAction SilentlyContinue; "
+			+ "Clear-DnsClientCache -ErrorAction SilentlyContinue");
+		if (RemoveLeftoverAdapter()) log?.Report(Err.Note(Err.AdapterLeft));
 		Run("ipconfig", "/flushdns");
 		Run("netsh", "interface ip delete destinationcache");
 		Run("netsh", "interface ipv6 delete destinationcache");
-		if (full) Run("netsh", "winhttp reset proxy");
+		Run("netsh", "interface ip delete arpcache");
+		if (full)
+		{
+			Run("netsh", "winhttp reset proxy");
+			if (!Probe()) { log?.Report(Err.Note(Err.NetNotRestored, "ترمیم دستی")); Deep(log, true); }
+		}
 	}
-	static void Run(string exe, string args)
+
+	/// <summary>کارت RahVPN اگر بعد از بسته شدن sing-box هنوز هست (Wintun جامانده) حذف می‌شود.</summary>
+	static bool RemoveLeftoverAdapter()
 	{
-		try { using var k = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true }); k.WaitForExit(15000); } catch { }
+		if (Proc_SingBoxRunning()) return false; // نسخهٔ در حال اجرا را دست نزن
+		bool present = NetworkInterface.GetAllNetworkInterfaces().Any(n => n.Name.StartsWith("RahVPN", StringComparison.OrdinalIgnoreCase));
+		string o = Ps("$a = Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'RahVPN*' }; "
+			+ "foreach ($x in $a) { Disable-NetAdapter -InputObject $x -Confirm:$false -ErrorAction SilentlyContinue; if ($x.PnPDeviceID) { pnputil /remove-device \"$($x.PnPDeviceID)\" | Out-Null; 'removed' } }");
+		return present || (o?.Contains("removed") ?? false);
+	}
+	static bool Proc_SingBoxRunning()
+	{
+		foreach (var x in Process.GetProcessesByName("sing-box"))
+			try { if (x.MainModule.FileName.StartsWith(Paths.Engine(""), StringComparison.OrdinalIgnoreCase)) return true; } catch { } finally { x.Dispose(); }
+		return false;
+	}
+
+	/// <summary>مرحلهٔ عمیق: تجدید DHCP و راه‌اندازی دوبارهٔ کارت(های) فیزیکی فعال — همان کاری که ریستارت لپ‌تاپ می‌کرد.</summary>
+	static DateTime lastDeep = DateTime.MinValue;
+	static void Deep(IProgress<string> log, bool force = false)
+	{
+		// خودکار حداکثر هر ۱۰ دقیقه یک بار (اگر اینترنت خود کاربر قطع است، کارت را مدام ری‌استارت نکن)
+		if (!force && (DateTime.UtcNow - lastDeep).TotalMinutes < 10) { log?.Report("ترمیم عمیق اخیراً انجام شده؛ این بار رد شد."); return; }
+		lastDeep = DateTime.UtcNow;
+		log?.Report("راه‌اندازی دوبارهٔ کارت شبکه (چند ثانیه اینترنت قطع می‌شود)…");
+		Ps("Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | Restart-NetAdapter -Confirm:$false -ErrorAction SilentlyContinue", 40000);
+		Run("ipconfig", "/renew", 30000);
+		for (int i = 0; i < 10; i++) { if (Probe()) { log?.Report("اینترنت مستقیم برگشت ✓"); return; } Thread.Sleep(2000); }
+		log?.Report(Err.Note(Err.NetRestartFail, "اتصال Wi-Fi/کابل یا مودم را بررسی کنید"));
+	}
+
+	/// <summary>اینترنت مستقیم (بدون تونل) کار می‌کند؟ چند مقصد داخلی و خارجی؛ یکی کافی است.</summary>
+	internal static bool Probe()
+	{
+		var targets = new (string Host, int Port)[] { ("1.1.1.1", 443), ("8.8.8.8", 53), ("178.22.122.100", 53), ("www.aparat.com", 443) };
+		var tasks = targets.Select(t => Task.Run(() =>
+		{
+			try
+			{
+				using var c = new TcpClient();
+				var ar = c.BeginConnect(t.Host, t.Port, null, null);
+				bool ok = ar.AsyncWaitHandle.WaitOne(4000) && c.Connected;
+				try { c.EndConnect(ar); } catch { }
+				return ok;
+			}
+			catch { return false; }
+		})).ToArray();
+		try { Task.WaitAll(tasks, 6000); } catch { }
+		return tasks.Any(t => t.IsCompleted && !t.IsFaulted && t.Result);
+	}
+
+	static string Ps(string script, int timeout = 20000) =>
+		Run("powershell", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script.Replace("\"", "\\\"") + "\"", timeout);
+
+	static string Run(string exe, string args, int timeout = 15000)
+	{
+		try
+		{
+			using var k = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true });
+			var o = k.StandardOutput.ReadToEndAsync();
+			k.WaitForExit(timeout);
+			return o.Wait(1000) ? o.Result : "";
+		}
+		catch { return ""; }
 	}
 }
 

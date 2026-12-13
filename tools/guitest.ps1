@@ -20,6 +20,7 @@ public static class W {
   public static List<IntPtr> Tops(uint pid){ var r=new List<IntPtr>(); EnumWindows((h,l)=>{uint p; GetWindowThreadProcessId(h,out p); if(p==pid && IsWindowVisible(h)) r.Add(h); return true;},IntPtr.Zero); return r; }
   public static List<IntPtr> Kids(IntPtr t){ var r=new List<IntPtr>(); EnumChildWindows(t,(h,l)=>{ if(IsWindowVisible(h)) r.Add(h); return true;},IntPtr.Zero); return r; }
   public static bool Enabled(IntPtr h){ return IsWindowEnabled(h); }
+  [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);
 }
 "@
 New-Item -ItemType Directory shots -Force | Out-Null
@@ -88,7 +89,30 @@ if ($connected) {
   Log "dns leak check: $((Resolve-DnsName whoami.akamai.net -Type A -ErrorAction SilentlyContinue | Select-Object -First 1).IPAddress)"
   $null = Press $p.Id @('سنجش وضعیت')
   Start-Sleep 20; Shot '05-after-check'; Dump $p.Id
-  $null = Press $p.Id @('قطع'); Start-Sleep 8; Shot '06-disconnected'
+  $applog = "$env:LOCALAPPDATA\RahVPN\logs\app.log"
+  # --- v0.10.6: تونلی که داده رد نمی‌کند (موتور فریز شده) → نگهبان باید خودش مسابقه را از اول شروع کند ---
+  Get-Process aether -ErrorAction SilentlyContinue | ForEach-Object { [W]::NtSuspendProcess($_.Handle) | Out-Null; Log "suspended aether pid=$($_.Id)" }
+  $t2 = Get-Date; $sawDead = $false; $back = $false
+  while (((Get-Date) - $t2).TotalSeconds -lt 240) {
+    Start-Sleep 5
+    if (-not $sawDead -and (Select-String -Path $applog -Pattern 'E301|E303|E302' -Quiet -ErrorAction SilentlyContinue)) { $sawDead = $true; Log "watchdog fired after $([int]((Get-Date)-$t2).TotalSeconds)s"; Shot '05b-watchdog' }
+    if ($sawDead -and (Badge $p.Id) -like '*متصل*') { $back = $true; break }
+  }
+  Log "WATCHDOG_DEAD_TUNNEL detected=$sawDead reconnected=$back after $([int]((Get-Date)-$t2).TotalSeconds)s badge='$(Badge $p.Id)'"
+  Shot '05c-after-watchdog'
+  # --- v0.10.6: قطع کردن وقتی تونل مرده است → اینترنت مستقیم باید بدون ریستارت برگردد ---
+  if ((Badge $p.Id) -like '*متصل*') {
+    Get-Process aether -ErrorAction SilentlyContinue | ForEach-Object { [W]::NtSuspendProcess($_.Handle) | Out-Null }
+    Start-Sleep 12
+    $null = Press $p.Id @('قطع'); $t3 = Get-Date
+    while (((Get-Date) - $t3).TotalSeconds -lt 90 -and -not ((Badge $p.Id) -eq '● قطع')) { Start-Sleep 2 }
+    $net = ''; for ($k = 0; $k -lt 15 -and -not $net; $k++) { $net = (curl.exe -4 -s -m 6 https://icanhazip.com); if (-not $net) { Start-Sleep 3 } }
+    $adapter = (Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'RahVPN*' } | ForEach-Object { "$($_.Name):$($_.Status)" }) -join ','
+    $routes = (Get-NetRoute -InterfaceAlias 'RahVPN*' -ErrorAction SilentlyContinue | Measure-Object).Count
+    Log "DEAD_DISCONNECT internet_ok=$([bool]$net) ip='$("$net".Trim())' (direct before=$directIp) leftover_adapter='$adapter' leftover_routes=$routes after $([int]((Get-Date)-$t3).TotalSeconds)s"
+    Shot '06-disconnected'
+  } else { $null = Press $p.Id @('قطع','لغو'); Start-Sleep 8; Shot '06-disconnected' }
+  Log "error codes seen: $((Get-Content "$env:LOCALAPPDATA\RahVPN\logs\errors.log" -ErrorAction SilentlyContinue) -join ' || ')"
   Log "orphans after disconnect: $((Get-Process psiphon-tunnel-core,aether -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ',')"
   # اتصال دوباره (باگ قفل Psiphon بعد از قطع)
   $null = Press $p.Id @('اتصال'); $t1 = Get-Date
