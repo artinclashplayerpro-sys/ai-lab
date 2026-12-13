@@ -72,6 +72,16 @@ internal static class Theme
 	{
 		try { using var s = typeof(Theme).Assembly.GetManifestResourceStream("Rah.logo.png"); return s == null ? null : new Bitmap(Image.FromStream(s)); } catch { return null; }
 	}
+	/// <summary>پرچم کشور از منابع داخلی (کد دوحرفی ISO).</summary>
+	internal static Image Flag(string cc)
+	{
+		if (string.IsNullOrEmpty(cc) || cc.Length != 2) return null;
+		try { using var s = typeof(Theme).Assembly.GetManifestResourceStream("Rah.flag." + cc.ToLowerInvariant()); return s == null ? null : new Bitmap(Image.FromStream(s)); } catch { return null; }
+	}
+	internal static string CountryName(string cc)
+	{
+		try { return new System.Globalization.RegionInfo(cc).EnglishName; } catch { return cc; }
+	}
 	internal static GraphicsPath Round(Rectangle r, int rad)
 	{
 		var p = new GraphicsPath(); int d = rad * 2;
@@ -83,7 +93,7 @@ internal static class Theme
 
 internal sealed class MainForm : Form
 {
-	internal const string Version = "0.10.8";
+	internal const string Version = "0.10.9";
 	const string Telegram = "https://t.me/rahvpnconnect";
 	static readonly string[] ModeNames = { "خودکار — بهترین روش", "خروجی غیرایرانی (NAT64 / Psiphon)", "WireGuard — سریع", "MASQUE — پایدار", "Psiphon" };
 
@@ -133,14 +143,14 @@ internal sealed class MainForm : Form
 
 		// ── سربرگ: لوگو، نام، نسخه، چرخ‌دنده ──
 		// پنجرهٔ بدون قاب: نوار عنوان خودمان (کشیدن، کوچک‌کردن، بستن)
-		var logo = new PictureBox { Image = Theme.Logo(), SizeMode = PictureBoxSizeMode.Zoom, Bounds = new Rectangle(18, 14, 30, 30), BackColor = Color.Transparent };
+		var logo = new PictureBox { Image = Theme.Logo(), SizeMode = PictureBoxSizeMode.Zoom, Bounds = new Rectangle(16, 12, 34, 34), BackColor = Color.Transparent };
 		Controls.Add(logo);
-		nameLbl = Lbl("راه VPN", Theme.F(12f, FontStyle.Bold), Theme.Fg, 54, 11, 120, 22); Controls.Add(nameLbl);
-		verLbl = Lbl("نسخهٔ " + Version, Theme.F(7.5f), Theme.Dim, 54, 32, 120, 14); Controls.Add(verLbl);
+		nameLbl = Lbl("راه VPN", Theme.F(12f, FontStyle.Bold), Theme.Fg, 58, 9, 140, 22); Controls.Add(nameLbl);
+		verLbl = Lbl("نسخهٔ " + Version, Theme.F(7.5f), Theme.Dim, 58, 31, 140, 14); Controls.Add(verLbl);
 		foreach (Control c in new Control[] { this, logo, nameLbl, verLbl }) c.MouseDown += DragWindow;
-		var close = new WinButton { Glyph = WinButton.Kind.Close, Bounds = new Rectangle(W - 44, 12, 32, 32), AccessibleName = "بستن" };
+		var close = new WinButton { Glyph = WinButton.Kind.Close, Bounds = new Rectangle(W - 46, 14, 30, 30), AccessibleName = "بستن" };
 		close.Click += (s, e) => Close();
-		var minimize = new WinButton { Glyph = WinButton.Kind.Min, Bounds = new Rectangle(W - 78, 12, 32, 32), AccessibleName = "کوچک کردن" };
+		var minimize = new WinButton { Glyph = WinButton.Kind.Min, Bounds = new Rectangle(W - 78, 14, 30, 30), AccessibleName = "کوچک کردن" };
 		minimize.Click += (s, e) => WindowState = FormWindowState.Minimized;
 		Controls.Add(close); Controls.Add(minimize);
 
@@ -183,10 +193,10 @@ internal sealed class MainForm : Form
 		look.DropDown.Renderer = new DarkRenderer();
 		settingsMenu.Items.AddRange(new ToolStripItem[] { irItem, split, look, new ToolStripSeparator(), fix, copy, logs });
 		settingsMenu.Renderer = new DarkRenderer();
-		gear = new Button { Text = "⚙", Font = new Font("Segoe UI Symbol", 13f), ForeColor = Theme.Dim, BackColor = Theme.Bg, FlatStyle = FlatStyle.Flat, Bounds = new Rectangle(W - 114, 12, 32, 32), TabStop = false, Cursor = Cursors.Hand };
+		gear = new Button { Text = "⚙", Font = new Font("Segoe UI Symbol", 13f), ForeColor = Theme.Dim, BackColor = Theme.Bg, FlatStyle = FlatStyle.Flat, Bounds = new Rectangle(W - 118, 14, 30, 30), TabStop = false, Cursor = Cursors.Hand };
 		gear.FlatAppearance.BorderSize = 0; gear.FlatAppearance.MouseOverBackColor = Theme.Surface2; gear.AccessibleName = "تنظیمات";
 		// کلید تم: یک کلیک بین روشن و تیره جابه‌جا می‌کند
-		themeBtn = new ThemeToggle { Bounds = new Rectangle(W - 172, 15, 52, 26) };
+		themeBtn = new ThemeToggle { Bounds = new Rectangle(W - 176, 16, 52, 26) };
 		themeBtn.Click += (s, e) => SetThemePref(Theme.Dark ? "light" : "dark");
 		new ToolTip().SetToolTip(themeBtn, "تم روشن / تیره");
 		Controls.Add(themeBtn);
@@ -194,12 +204,12 @@ internal sealed class MainForm : Form
 		gear.Click += (s, e) => settingsMenu.Show(gear, new Point(0, gear.Height));
 		Controls.Add(gear);
 
-		banner = new LinkLabel { Visible = false, Bounds = new Rectangle(20, 54, W - 40, 20), TextAlign = ContentAlignment.MiddleCenter, LinkColor = Theme.Amber, ActiveLinkColor = Theme.Fg, Font = Theme.F(9f, FontStyle.Bold) };
+		banner = new LinkLabel { Visible = false, Bounds = new Rectangle(20, 60, W - 40, 20), TextAlign = ContentAlignment.MiddleCenter, LinkColor = Theme.Amber, ActiveLinkColor = Theme.Fg, Font = Theme.F(9f, FontStyle.Bold) };
 		banner.LinkClicked += (s, e) => { if (bannerUrl != null) try { System.Diagnostics.Process.Start(bannerUrl); } catch { } };
 		Controls.Add(banner);
 
 		// ── وضعیت + دکمهٔ اصلی ──
-		badge = new Pill { Text = "● قطع", Font = Theme.F(9.5f, FontStyle.Bold), ForeColor = Theme.Red, Bounds = new Rectangle((W - 150) / 2, 78, 150, 28), UseMnemonic = false };
+		badge = new Pill { Text = "● قطع", Font = Theme.F(9.5f, FontStyle.Bold), ForeColor = Theme.Red, Bounds = new Rectangle((W - 150) / 2, 76, 150, 28), UseMnemonic = false };
 		power = new PowerOrb { Text = "اتصال", Bounds = new Rectangle((W - 230) / 2, 112, 230, 230) };
 		power.Click += async (s, e) => await Toggle();
 		Controls.Add(power);
@@ -341,12 +351,14 @@ internal sealed class MainForm : Form
 	{
 		base.OnPaint(e);
 		using var pen = new Pen(Theme.Line); e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+		e.Graphics.DrawLine(pen, 16, 58, ClientSize.Width - 17, 58); // جداکنندهٔ نوار عنوان
 	}
 
 	void ResetStats()
 	{
 		if (stDown == null) return;
 		stDown.Value = "—"; stUp.Value = "—"; stPing.Value = "—"; stExit.Value = "—"; stTime.Value = "00:00:00";
+		stExit.Title = "خروجی"; stExit.Flag?.Dispose(); stExit.Flag = null;
 		lastRx = lastTx = -1; pingMs = -1;
 		foreach (var c in new[] { stDown, stUp, stPing, stExit, stTime }) c.Invalidate();
 	}
@@ -531,7 +543,8 @@ internal sealed class MainForm : Form
 			connectedAt = DateTime.Now; deadProbes = 0; retries = 0; ok = true;
 			SetState(State.On, $"{a.Name} • {a.Took.TotalSeconds:0} ثانیه • IP {t?.Ip} ({t?.Loc})");
 			method.Text = a.Title;
-			stExit.Value = $"{t?.Loc} • {t?.Ip}"; stExit.Invalidate(); _ = MeasurePing();
+			stExit.Flag?.Dispose(); stExit.Flag = Theme.Flag(t?.Loc);
+			stExit.Value = t?.Loc == null ? "—" : Theme.CountryName(t.Loc); stExit.Title = t?.Ip ?? "خروجی"; stExit.Invalidate(); _ = MeasurePing();
 			Log($"متصل: {a.Title} از طریق {a.Name} — خروجی {t?.Loc}/{t?.Colo} warp={t?.Warp}");
 			watch.Start(); clock.Start(); _ = Beat();
 		}
@@ -895,7 +908,7 @@ internal sealed class WinButton : Button
 internal sealed class StatCell : Control
 {
 	internal enum Ico { Down, Up, Ping, Globe, Clock }
-	internal Ico Icon; internal string Title = "", Value = "—"; internal bool Small;
+	internal Ico Icon; internal string Title = "", Value = "—"; internal bool Small; internal Image Flag;
 	public StatCell()
 	{
 		SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
@@ -908,7 +921,17 @@ internal sealed class StatCell : Control
 		// آیکون در دایرهٔ کم‌رنگ
 		int d = Small ? 30 : 26;
 		var ir = Small ? new Rectangle(Width - d - 4, (Height - d) / 2, d, d) : new Rectangle((Width - d) / 2, 2, d, d);
+		if (Flag != null)
+		{
+			// پرچم در دایرهٔ گرد (برش «cover»)، با حاشیهٔ نازک
+			using (var clip = new GraphicsPath()) { clip.AddEllipse(ir); var st = g.Save(); g.SetClip(clip); g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+				float sc = Math.Max((float)ir.Width / Flag.Width, (float)ir.Height / Flag.Height); float fw = Flag.Width * sc, fh = Flag.Height * sc;
+				g.DrawImage(Flag, ir.X + (ir.Width - fw) / 2, ir.Y + (ir.Height - fh) / 2, fw, fh); g.Restore(st); }
+			using (var pen = new Pen(Theme.Line, 1.5f)) g.DrawEllipse(pen, ir);
+		}
+		else
 		using (var b = new SolidBrush(Color.FromArgb(Theme.Dark ? 40 : 28, ac))) g.FillEllipse(b, ir);
+		if (Flag == null)
 		using (var pen = new Pen(ac, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
 		{
 			int cx = ir.X + ir.Width / 2, cy = ir.Y + ir.Height / 2;
