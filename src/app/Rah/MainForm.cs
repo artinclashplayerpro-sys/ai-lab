@@ -38,6 +38,7 @@ internal static class Theme
 	internal static void TitleBar(IntPtr h)
 	{
 		try { int v = Dark ? 1 : 0; if (DwmSetWindowAttribute(h, 20, ref v, 4) != 0) DwmSetWindowAttribute(h, 19, ref v, 4); } catch { }
+		try { int round = 2; DwmSetWindowAttribute(h, 33, ref round, 4); } catch { } // گوشه‌های گرد ویندوز ۱۱
 	}
 	internal static Color Mix(Color a, Color b, float t) =>
 		Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
@@ -82,7 +83,7 @@ internal static class Theme
 
 internal sealed class MainForm : Form
 {
-	internal const string Version = "0.10.7";
+	internal const string Version = "0.10.8";
 	const string Telegram = "https://t.me/rahvpnconnect";
 	static readonly string[] ModeNames = { "خودکار — بهترین روش", "خروجی غیرایرانی (NAT64 / Psiphon)", "WireGuard — سریع", "MASQUE — پایدار", "Psiphon" };
 
@@ -95,7 +96,10 @@ internal sealed class MainForm : Form
 	Remote.Info remote; string bannerUrl; readonly System.Collections.Generic.HashSet<string> seen = new();
 	readonly PowerOrb power;
 	readonly ComboBox mode, region;
-	readonly Panel modeCard;
+	readonly RoundPanel statsCard, infoCard;
+	readonly StatCell stDown, stUp, stPing, stExit, stTime;
+	readonly Chip[] chips;
+	long lastRx = -1, lastTx = -1; int pingMs = -1;
 	readonly TextBox logBox;
 	readonly ToolStripMenuItem irItem, thSys, thLight, thDark;
 	readonly Label nameLbl, verLbl, modeLbl;
@@ -114,7 +118,7 @@ internal sealed class MainForm : Form
 	// گزارش خطا به ورکر: حداکثر ۲۰ بار در هر اجرا و هر کد حداکثر یک بار در دقیقه
 	int reported; readonly System.Collections.Generic.Dictionary<string, DateTime> lastReport = new();
 	static readonly string SettingsFile = Path.Combine(Paths.Root, "settings.txt");
-	const int W = 400, HCompact = 600, HDetails = 760;
+	const int W = 380, HCompact = 720;
 
 	internal MainForm()
 	{
@@ -123,15 +127,22 @@ internal sealed class MainForm : Form
 		Font = Theme.F(10f);
 		BackColor = Theme.Bg; ForeColor = Theme.Fg;
 		RightToLeft = RightToLeft.Yes; RightToLeftLayout = true;
-		FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; DoubleBuffered = true;
+		FormBorderStyle = FormBorderStyle.None; MaximizeBox = false; DoubleBuffered = true;
 		ClientSize = new Size(W, HCompact); StartPosition = FormStartPosition.CenterScreen;
 		try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
 		// ── سربرگ: لوگو، نام، نسخه، چرخ‌دنده ──
-		var logo = new PictureBox { Image = Theme.Logo(), SizeMode = PictureBoxSizeMode.Zoom, Bounds = new Rectangle(22, 20, 40, 40), BackColor = Color.Transparent };
+		// پنجرهٔ بدون قاب: نوار عنوان خودمان (کشیدن، کوچک‌کردن، بستن)
+		var logo = new PictureBox { Image = Theme.Logo(), SizeMode = PictureBoxSizeMode.Zoom, Bounds = new Rectangle(18, 14, 30, 30), BackColor = Color.Transparent };
 		Controls.Add(logo);
-		nameLbl = Lbl("راه VPN", Theme.F(15f, FontStyle.Bold), Theme.Fg, 70, 16, 150, 30); Controls.Add(nameLbl);
-		verLbl = Lbl("نسخهٔ " + Version, Theme.F(8.5f), Theme.Dim, 70, 44, 160, 18); Controls.Add(verLbl);
+		nameLbl = Lbl("راه VPN", Theme.F(12f, FontStyle.Bold), Theme.Fg, 54, 11, 120, 22); Controls.Add(nameLbl);
+		verLbl = Lbl("نسخهٔ " + Version, Theme.F(7.5f), Theme.Dim, 54, 32, 120, 14); Controls.Add(verLbl);
+		foreach (Control c in new Control[] { this, logo, nameLbl, verLbl }) c.MouseDown += DragWindow;
+		var close = new WinButton { Glyph = WinButton.Kind.Close, Bounds = new Rectangle(W - 44, 12, 32, 32), AccessibleName = "بستن" };
+		close.Click += (s, e) => Close();
+		var minimize = new WinButton { Glyph = WinButton.Kind.Min, Bounds = new Rectangle(W - 78, 12, 32, 32), AccessibleName = "کوچک کردن" };
+		minimize.Click += (s, e) => WindowState = FormWindowState.Minimized;
+		Controls.Add(close); Controls.Add(minimize);
 
 		var settingsMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes, Font = Theme.F(9.5f), ShowCheckMargin = true, ShowImageMargin = false };
 		irItem = new ToolStripMenuItem("سایت‌ها و IPهای ایرانی مستقیم (بدون تونل)") { CheckOnClick = true, Checked = true };
@@ -172,10 +183,10 @@ internal sealed class MainForm : Form
 		look.DropDown.Renderer = new DarkRenderer();
 		settingsMenu.Items.AddRange(new ToolStripItem[] { irItem, split, look, new ToolStripSeparator(), fix, copy, logs });
 		settingsMenu.Renderer = new DarkRenderer();
-		gear = new Button { Text = "⚙", Font = new Font("Segoe UI Symbol", 13f), ForeColor = Theme.Dim, BackColor = Theme.Bg, FlatStyle = FlatStyle.Flat, Bounds = new Rectangle(W - 58, 22, 36, 36), TabStop = false, Cursor = Cursors.Hand };
+		gear = new Button { Text = "⚙", Font = new Font("Segoe UI Symbol", 13f), ForeColor = Theme.Dim, BackColor = Theme.Bg, FlatStyle = FlatStyle.Flat, Bounds = new Rectangle(W - 114, 12, 32, 32), TabStop = false, Cursor = Cursors.Hand };
 		gear.FlatAppearance.BorderSize = 0; gear.FlatAppearance.MouseOverBackColor = Theme.Surface2; gear.AccessibleName = "تنظیمات";
 		// کلید تم: یک کلیک بین روشن و تیره جابه‌جا می‌کند
-		themeBtn = new ThemeToggle { Bounds = new Rectangle(W - 122, 26, 58, 28) };
+		themeBtn = new ThemeToggle { Bounds = new Rectangle(W - 172, 15, 52, 26) };
 		themeBtn.Click += (s, e) => SetThemePref(Theme.Dark ? "light" : "dark");
 		new ToolTip().SetToolTip(themeBtn, "تم روشن / تیره");
 		Controls.Add(themeBtn);
@@ -183,35 +194,60 @@ internal sealed class MainForm : Form
 		gear.Click += (s, e) => settingsMenu.Show(gear, new Point(0, gear.Height));
 		Controls.Add(gear);
 
-		banner = new LinkLabel { Visible = false, Bounds = new Rectangle(20, 66, W - 40, 20), TextAlign = ContentAlignment.MiddleCenter, LinkColor = Theme.Amber, ActiveLinkColor = Theme.Fg, Font = Theme.F(9f, FontStyle.Bold) };
+		banner = new LinkLabel { Visible = false, Bounds = new Rectangle(20, 54, W - 40, 20), TextAlign = ContentAlignment.MiddleCenter, LinkColor = Theme.Amber, ActiveLinkColor = Theme.Fg, Font = Theme.F(9f, FontStyle.Bold) };
 		banner.LinkClicked += (s, e) => { if (bannerUrl != null) try { System.Diagnostics.Process.Start(bannerUrl); } catch { } };
 		Controls.Add(banner);
 
-		// ── دکمهٔ اصلی ──
-		power = new PowerOrb { Text = "اتصال", Bounds = new Rectangle((W - 210) / 2, 126, 210, 210) };
+		// ── وضعیت + دکمهٔ اصلی ──
+		badge = new Pill { Text = "● قطع", Font = Theme.F(9.5f, FontStyle.Bold), ForeColor = Theme.Red, Bounds = new Rectangle((W - 150) / 2, 78, 150, 28), UseMnemonic = false };
+		power = new PowerOrb { Text = "اتصال", Bounds = new Rectangle((W - 230) / 2, 112, 230, 230) };
 		power.Click += async (s, e) => await Toggle();
 		Controls.Add(power);
+		method = Lbl("", Theme.F(14f, FontStyle.Bold), Theme.Fg, 20, 344, W - 40, 30); method.TextAlign = ContentAlignment.MiddleCenter;
+		info = Lbl("برای اتصال روی دکمه بزنید", Theme.F(9f), Theme.Dim, 20, 374, W - 40, 20); info.TextAlign = ContentAlignment.MiddleCenter;
+		errLine = Lbl("", Theme.F(8.5f), Theme.Red, 20, 374, W - 40, 20); errLine.TextAlign = ContentAlignment.MiddleCenter; errLine.Visible = false;
+		uptime = Lbl("", Theme.F(9f), Theme.Dim, 0, 0, 1, 1); uptime.Visible = false;
+		Controls.AddRange(new Control[] { badge, method, info, errLine });
 
-		// ── وضعیت ──
-		badge = new Pill { Text = "● قطع", Font = Theme.F(10f, FontStyle.Bold), ForeColor = Theme.Red, Bounds = new Rectangle((W - 170) / 2, 90, 170, 30), UseMnemonic = false };
-		method = Lbl("", Theme.F(12f, FontStyle.Bold), Theme.Fg, 20, 340, W - 40, 26); method.TextAlign = ContentAlignment.MiddleCenter;
-		info = Lbl("برای اتصال روی دکمه بزنید", Theme.F(9f), Theme.Dim, 20, 366, W - 40, 22); info.TextAlign = ContentAlignment.MiddleCenter;
-		uptime = Lbl("", Theme.F(9f, FontStyle.Bold), Theme.Dim, 20, 388, W - 40, 20); uptime.TextAlign = ContentAlignment.MiddleCenter;
-		errLine = Lbl("", Theme.F(8.5f), Theme.Red, 20, 388, W - 40, 20); errLine.TextAlign = ContentAlignment.MiddleCenter; errLine.Visible = false;
-		Controls.AddRange(new Control[] { badge, method, info, uptime, errLine });
+		// ── کارت آمار زنده: دانلود، آپلود، تاخیر ──
+		statsCard = new RoundPanel { Bounds = new Rectangle(18, 406, W - 36, 74), BackColor = Theme.Surface };
+		int cw = (W - 36 - 16) / 3;
+		stDown = new StatCell { Title = "دانلود", Icon = StatCell.Ico.Down, Bounds = new Rectangle(8, 8, cw, 58) };
+		stUp = new StatCell { Title = "آپلود", Icon = StatCell.Ico.Up, Bounds = new Rectangle(8 + cw, 8, cw, 58) };
+		stPing = new StatCell { Title = "تاخیر", Icon = StatCell.Ico.Ping, Bounds = new Rectangle(8 + 2 * cw, 8, cw, 58) };
+		statsCard.Controls.AddRange(new Control[] { stDown, stUp, stPing });
+		Controls.Add(statsCard);
+		infoCard = new RoundPanel { Bounds = new Rectangle(18, 488, W - 36, 62), BackColor = Theme.Surface };
+		int hw = (W - 36 - 16) / 2;
+		stExit = new StatCell { Title = "خروجی", Icon = StatCell.Ico.Globe, Bounds = new Rectangle(8, 6, hw, 50), Small = true };
+		stTime = new StatCell { Title = "مدت اتصال", Icon = StatCell.Ico.Clock, Bounds = new Rectangle(8 + hw, 6, hw, 50), Small = true };
+		infoCard.Controls.AddRange(new Control[] { stExit, stTime });
+		Controls.Add(infoCard);
+		ResetStats();
 
-		// ── کارت حالت اتصال ──
-		modeCard = new RoundPanel { Bounds = new Rectangle(24, 424, W - 48, 58), BackColor = Theme.Surface };
-		modeLbl = Lbl("حالت اتصال", Theme.F(8.5f), Theme.Dim, 14, 6, 120, 18); modeCard.Controls.Add(modeLbl);
-		mode = Combo(new Rectangle(14, 25, W - 48 - 28, 26));
+		// ── انتخاب حالت با تراشه‌ها (کومبو پنهان فقط نگه‌دارندهٔ مقدار است) ──
+		modeLbl = Lbl("حالت اتصال", Theme.F(9f, FontStyle.Bold), Theme.Dim, 22, 562, 160, 20); Controls.Add(modeLbl);
+		mode = Combo(new Rectangle(0, 0, 10, 10)); mode.Visible = false;
 		mode.Items.AddRange(ModeNames);
-		region = Combo(new Rectangle(14, 60, W - 48 - 28, 26)); region.Visible = false;
+		Controls.Add(mode);
+		var chipDefs = new (string T, int M)[] { ("خودکار", 0), ("WireGuard", 2), ("MASQUE", 3), ("Psiphon", 4), ("خروجی غیرایرانی", 1) };
+		chips = new Chip[chipDefs.Length];
+		int c3 = (W - 36 - 16) / 3, c2 = (W - 36 - 8) / 2;
+		for (int k = 0; k < chipDefs.Length; k++)
+		{
+			var d = chipDefs[k];
+			var r = k < 3 ? new Rectangle(18 + k * (c3 + 8), 586, c3, 36) : new Rectangle(18 + (k - 3) * (c2 + 8), 630, c2, 36);
+			var ch = new Chip { Text = d.T, Index = d.M, Bounds = r, Font = Theme.F(9.5f, FontStyle.Bold) };
+			ch.Click += (s, e) => { if (mode.Enabled) mode.SelectedIndex = ((Chip)s).Index; };
+			chips[k] = ch; Controls.Add(ch);
+		}
+		mode.EnabledChanged += (s, e) => { foreach (var ch in chips) { ch.Enabled = mode.Enabled; ch.Invalidate(); } };
+		region = Combo(new Rectangle(18, 676, W - 36, 30)); region.Visible = false;
 		foreach (var rg in Regions) region.Items.Add(rg.Code == "" ? rg.Name : $"{rg.Name} ({rg.Code})");
 		region.SelectedIndex = 0;
-		mode.SelectedIndexChanged += (s, e) => { UpdateRegion(); SaveSettings(); };
+		mode.SelectedIndexChanged += (s, e) => { foreach (var ch in chips) { ch.Selected = ch.Index == mode.SelectedIndex; ch.Invalidate(); } UpdateRegion(); SaveSettings(); };
 		region.SelectedIndexChanged += (s, e) => SaveSettings();
-		modeCard.Controls.Add(mode); modeCard.Controls.Add(region);
-		Controls.Add(modeCard);
+		Controls.Add(region);
 
 		// ── پایین: جزئیات، تلگرام ──
 		details = new LinkLabel { Text = "نمایش جزئیات ▾", LinkColor = Theme.Dim, ActiveLinkColor = Theme.Fg, LinkBehavior = LinkBehavior.HoverUnderline, Font = Theme.F(9f), TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(20, 0, W - 40, 22) };
@@ -232,7 +268,7 @@ internal sealed class MainForm : Form
 		Err.Reporter = ReportToWorker;
 		Task.Run(() => { int k = Proc.KillStrays(); if (k > 0) Err.Note(Err.StraysKilled, $"{k} پردازش (بعد از کرش قبلی)"); NetFix.Cleanup(false); });
 		watch.Tick += async (s, e) => await Watchdog();
-		clock.Tick += (s, e) => { if (tunnel != null && !busy) uptime.Text = "مدت اتصال " + (DateTime.Now - connectedAt).ToString(@"hh\:mm\:ss"); };
+		clock.Tick += (s, e) => Tick();
 		remoteTimer.Tick += async (s, e) => await CheckRemote();
 		beatTimer.Tick += async (s, e) => await Beat();
 		Shown += async (s, e) => { remoteTimer.Start(); beatTimer.Start(); await CheckRemote(); await Beat(); };
@@ -276,9 +312,9 @@ internal sealed class MainForm : Form
 		SuspendLayout();
 		BackColor = Theme.Bg; ForeColor = Theme.Fg;
 		nameLbl.ForeColor = Theme.Fg; verLbl.ForeColor = Theme.Dim; method.ForeColor = Theme.Fg;
-		info.ForeColor = Theme.Dim; uptime.ForeColor = Theme.Dim; modeLbl.ForeColor = Theme.Dim;
+		info.ForeColor = Theme.Dim; modeLbl.ForeColor = Theme.Dim;
 		gear.BackColor = Theme.Bg; gear.ForeColor = Theme.Dim; gear.FlatAppearance.MouseOverBackColor = Theme.Surface2; gear.FlatAppearance.MouseDownBackColor = Theme.Line;
-		modeCard.BackColor = Theme.Surface;
+		statsCard.BackColor = Theme.Surface; infoCard.BackColor = Theme.Surface;
 		foreach (var c in new[] { mode, region }) { c.BackColor = Theme.Surface; c.ForeColor = Theme.Fg; c.Invalidate(); }
 		details.LinkColor = Theme.Dim; details.ActiveLinkColor = Theme.Fg;
 		logBox.BackColor = Theme.Surface; logBox.ForeColor = Theme.Dim;
@@ -286,7 +322,62 @@ internal sealed class MainForm : Form
 		thSys.Checked = themePref == "system"; thLight.Checked = themePref == "light"; thDark.Checked = themePref == "dark";
 		ResumeLayout();
 		if (IsHandleCreated) Theme.TitleBar(Handle);
+		foreach (var ch in chips) ch.Invalidate();
 		Invalidate(true); Refresh();
+	}
+
+	[DllImport("user32.dll")] static extern bool ReleaseCapture();
+	[DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+	void DragWindow(object s, MouseEventArgs e)
+	{
+		if (e.Button != MouseButtons.Left) return;
+		ReleaseCapture(); SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); // WM_NCLBUTTONDOWN, HTCAPTION
+	}
+	protected override CreateParams CreateParams
+	{
+		get { var cp = base.CreateParams; cp.ClassStyle |= 0x20000; /* CS_DROPSHADOW */ cp.Style |= 0x20000; /* WS_MINIMIZEBOX: کلیک روی نوار وظیفه */ return cp; }
+	}
+	protected override void OnPaint(PaintEventArgs e)
+	{
+		base.OnPaint(e);
+		using var pen = new Pen(Theme.Line); e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+	}
+
+	void ResetStats()
+	{
+		if (stDown == null) return;
+		stDown.Value = "—"; stUp.Value = "—"; stPing.Value = "—"; stExit.Value = "—"; stTime.Value = "00:00:00";
+		lastRx = lastTx = -1; pingMs = -1;
+		foreach (var c in new[] { stDown, stUp, stPing, stExit, stTime }) c.Invalidate();
+	}
+
+	static string Rate(long bytesPerSec)
+	{
+		double b = bytesPerSec * 8.0; // بیت بر ثانیه
+		return b >= 1e6 ? $"{b / 1e6:0.0} Mb/s" : b >= 1e3 ? $"{b / 1e3:0} Kb/s" : $"{b:0} b/s";
+	}
+
+	/// <summary>هر ثانیه: مدت اتصال و سرعت لحظه‌ای کارت تونل.</summary>
+	void Tick()
+	{
+		if (tunnel == null || busy) return;
+		stTime.Value = (DateTime.Now - connectedAt).ToString(@"hh\:mm\:ss"); stTime.Invalidate();
+		try
+		{
+			var n = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(x => x.Name.StartsWith("RahVPN", StringComparison.OrdinalIgnoreCase));
+			if (n == null) return;
+			var st = n.GetIPStatistics();
+			if (lastRx >= 0) { stDown.Value = Rate(Math.Max(0, st.BytesReceived - lastRx)); stUp.Value = Rate(Math.Max(0, st.BytesSent - lastTx)); stDown.Invalidate(); stUp.Invalidate(); }
+			lastRx = st.BytesReceived; lastTx = st.BytesSent;
+		}
+		catch { }
+	}
+
+	async Task MeasurePing()
+	{
+		var sw = System.Diagnostics.Stopwatch.StartNew();
+		bool ok = await Tunnel.PassesDataAsync();
+		if (ok && tunnel != null) { pingMs = (int)sw.ElapsedMilliseconds; stPing.Value = $"{pingMs} ms"; stPing.Invalidate(); }
 	}
 
 	void ToggleDetails()
@@ -300,13 +391,13 @@ internal sealed class MainForm : Form
 	void Layout2()
 	{
 		bool ps = region.Visible;
-		modeCard.Height = ps ? 94 : 58;
-		int y = modeCard.Bottom + 14;
+		int y = chips[chips.Length - 1].Bottom + 10;
+		if (ps) { region.Top = y; y += region.Height + 10; }
 		details.Top = y; y += 26;
 		if (logBox.Visible) { logBox.Top = y; y += logBox.Height + 10; }
 		var about = Controls["about"]; about.Top = y; y += 30;
-		ClientSize = new Size(W, Math.Max(y + 4, HCompact));
-		modeCard.Invalidate();
+		ClientSize = new Size(W, Math.Max(y + 8, HCompact));
+		Invalidate();
 	}
 
 	// ─────────────── ورکر و دستورات از راه دور ───────────────
@@ -400,14 +491,14 @@ internal sealed class MainForm : Form
 			case State.On: badge.Text = "● متصل"; badge.ForeColor = Theme.Green; power.Text = "قطع"; power.Mode = PowerOrb.Look.On; break;
 		}
 		if (sub != null) info.Text = sub;
-		uptime.Visible = st == State.On; if (st != State.On) uptime.Text = "";
+		if (st != State.On) ResetStats();
 		power.Invalidate();
 	}
 
 	void ShowError(string msg)
 	{
 		errLine.Text = msg; errLine.Visible = !string.IsNullOrEmpty(msg);
-		if (errLine.Visible) uptime.Visible = false;
+		info.Visible = !errLine.Visible;
 	}
 
 	async Task Toggle()
@@ -440,6 +531,7 @@ internal sealed class MainForm : Form
 			connectedAt = DateTime.Now; deadProbes = 0; retries = 0; ok = true;
 			SetState(State.On, $"{a.Name} • {a.Took.TotalSeconds:0} ثانیه • IP {t?.Ip} ({t?.Loc})");
 			method.Text = a.Title;
+			stExit.Value = $"{t?.Loc} • {t?.Ip}"; stExit.Invalidate(); _ = MeasurePing();
 			Log($"متصل: {a.Title} از طریق {a.Name} — خروجی {t?.Loc}/{t?.Colo} warp={t?.Warp}");
 			watch.Start(); clock.Start(); _ = Beat();
 		}
@@ -495,7 +587,9 @@ internal sealed class MainForm : Form
 		probing = true;
 		try
 		{
+			var sw = System.Diagnostics.Stopwatch.StartNew();
 			bool okData = await Tunnel.PassesDataAsync();
+			if (okData && tunnel != null) { pingMs = (int)sw.ElapsedMilliseconds; stPing.Value = $"{pingMs} ms"; stPing.Invalidate(); }
 			if (tunnel == null || busy) return;
 			if (okData) { if (deadProbes > 0) Log("تونل دوباره داده رد می‌کند ✓"); deadProbes = 0; return; }
 			deadProbes++;
@@ -766,5 +860,112 @@ internal sealed class FlatCombo : ComboBox
 		int cx = box.X + box.Width / 2, cy = Height / 2;
 		using var ap = new Pen(Theme.Dim, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
 		g.DrawLines(ap, new[] { new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2) });
+	}
+}
+
+/// <summary>دکمه‌های نوار عنوان (بستن/کوچک کردن).</summary>
+internal sealed class WinButton : Button
+{
+	internal enum Kind { Close, Min }
+	internal Kind Glyph;
+	bool hover;
+	public WinButton()
+	{
+		FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; TabStop = false; Text = ""; Cursor = Cursors.Hand;
+		SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+	}
+	protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+	protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+	protected override void OnPaint(PaintEventArgs e)
+	{
+		var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+		g.Clear(Parent?.BackColor ?? Theme.Bg);
+		if (hover)
+			using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), 9))
+			using (var b = new SolidBrush(Glyph == Kind.Close ? Theme.Red : Theme.Surface2)) g.FillPath(b, p);
+		Color c = hover && Glyph == Kind.Close ? Color.White : Theme.Dim;
+		int cx = Width / 2, cy = Height / 2;
+		using var pen = new Pen(c, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+		if (Glyph == Kind.Close) { g.DrawLine(pen, cx - 5, cy - 5, cx + 5, cy + 5); g.DrawLine(pen, cx + 5, cy - 5, cx - 5, cy + 5); }
+		else g.DrawLine(pen, cx - 6, cy, cx + 6, cy);
+	}
+}
+
+/// <summary>یک خانهٔ آمار: آیکون، عنوان کم‌رنگ، مقدار درشت.</summary>
+internal sealed class StatCell : Control
+{
+	internal enum Ico { Down, Up, Ping, Globe, Clock }
+	internal Ico Icon; internal string Title = "", Value = "—"; internal bool Small;
+	public StatCell()
+	{
+		SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+	}
+	protected override void OnPaint(PaintEventArgs e)
+	{
+		var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+		g.Clear(Parent?.BackColor ?? Theme.Surface);
+		Color ac = Icon switch { Ico.Down => Theme.Sky, Ico.Up => Theme.Violet, Ico.Ping => Theme.Green, _ => Theme.Indigo };
+		// آیکون در دایرهٔ کم‌رنگ
+		int d = Small ? 30 : 26;
+		var ir = Small ? new Rectangle(Width - d - 4, (Height - d) / 2, d, d) : new Rectangle((Width - d) / 2, 2, d, d);
+		using (var b = new SolidBrush(Color.FromArgb(Theme.Dark ? 40 : 28, ac))) g.FillEllipse(b, ir);
+		using (var pen = new Pen(ac, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+		{
+			int cx = ir.X + ir.Width / 2, cy = ir.Y + ir.Height / 2;
+			switch (Icon)
+			{
+				case Ico.Down: g.DrawLine(pen, cx, cy - 5, cx, cy + 5); g.DrawLines(pen, new[] { new Point(cx - 4, cy + 1), new Point(cx, cy + 5), new Point(cx + 4, cy + 1) }); break;
+				case Ico.Up: g.DrawLine(pen, cx, cy - 5, cx, cy + 5); g.DrawLines(pen, new[] { new Point(cx - 4, cy - 1), new Point(cx, cy - 5), new Point(cx + 4, cy - 1) }); break;
+				case Ico.Ping: g.DrawLines(pen, new[] { new Point(cx - 6, cy), new Point(cx - 3, cy), new Point(cx - 1, cy - 5), new Point(cx + 2, cy + 5), new Point(cx + 4, cy), new Point(cx + 6, cy) }); break;
+				case Ico.Globe: g.DrawEllipse(pen, cx - 6, cy - 6, 12, 12); g.DrawEllipse(pen, cx - 3, cy - 6, 6, 12); g.DrawLine(pen, cx - 6, cy, cx + 6, cy); break;
+				case Ico.Clock: g.DrawEllipse(pen, cx - 6, cy - 6, 12, 12); g.DrawLines(pen, new[] { new Point(cx, cy - 3), new Point(cx, cy), new Point(cx + 3, cy + 2) }); break;
+			}
+		}
+		var fT = Theme.F(8f); var fV = Theme.F(Small ? 10f : 10.5f, FontStyle.Bold);
+		var flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+		if (Small)
+		{
+			var tr = new Rectangle(0, ir.Y - 4, ir.X - 8, 18); var vr = new Rectangle(0, ir.Y + 13, ir.X - 8, 20);
+			TextRenderer.DrawText(g, Title, fT, tr, Theme.Dim, flags | TextFormatFlags.Right | TextFormatFlags.RightToLeft);
+			TextRenderer.DrawText(g, Value, fV, vr, Theme.Fg, flags | TextFormatFlags.Right);
+		}
+		else
+		{
+			TextRenderer.DrawText(g, Value, fV, new Rectangle(0, 30, Width, 18), Theme.Fg, flags | TextFormatFlags.HorizontalCenter);
+			TextRenderer.DrawText(g, Title, fT, new Rectangle(0, 46, Width, 14), Theme.Dim, flags | TextFormatFlags.HorizontalCenter);
+		}
+		fT.Dispose(); fV.Dispose();
+	}
+}
+
+/// <summary>تراشهٔ انتخاب حالت.</summary>
+internal sealed class Chip : Button
+{
+	internal int Index; internal bool Selected; bool hover;
+	public Chip()
+	{
+		FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; TabStop = false; Cursor = Cursors.Hand; UseMnemonic = false;
+		SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+	}
+	protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+	protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+	protected override void OnPaint(PaintEventArgs e)
+	{
+		var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+		g.Clear(Parent?.BackColor ?? Theme.Bg);
+		var r = new Rectangle(0, 0, Width - 1, Height - 1);
+		using var p = Theme.Round(r, 12);
+		if (Selected)
+		{
+			using var b = new LinearGradientBrush(r, Theme.Indigo, Theme.Sky, 0f); g.FillPath(b, p);
+		}
+		else
+		{
+			using var b = new SolidBrush(hover && Enabled ? Theme.Surface2 : Theme.Surface); g.FillPath(b, p);
+			using var pen = new Pen(Theme.Line); g.DrawPath(pen, p);
+		}
+		Color fc = Selected ? Color.White : Enabled ? Theme.Fg : Theme.Dim;
+		if (!Enabled && Selected) fc = Color.FromArgb(220, Color.White);
+		TextRenderer.DrawText(g, Text, Font, r, fc, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
 	}
 }
