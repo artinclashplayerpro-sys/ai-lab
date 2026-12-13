@@ -14,10 +14,33 @@ namespace Rah;
 /// <summary>رنگ‌ها و فونت‌های رابط (v0.10.6: ساده‌تر و مدرن‌تر، فونت وزیرمتن).</summary>
 internal static class Theme
 {
-	internal static readonly Color Bg = Color.FromArgb(11, 18, 32), Surface = Color.FromArgb(19, 28, 46), Line = Color.FromArgb(33, 45, 68),
-		Fg = Color.FromArgb(230, 237, 247), Dim = Color.FromArgb(138, 151, 173),
-		Green = Color.FromArgb(34, 197, 94), Red = Color.FromArgb(244, 63, 94), Amber = Color.FromArgb(245, 158, 11),
-		Teal = Color.FromArgb(16, 185, 129), Sky = Color.FromArgb(14, 165, 233), Indigo = Color.FromArgb(79, 70, 229);
+	// پالت فعلی (با تغییر تم عوض می‌شود؛ همهٔ کنترل‌های نقاشی‌شده هنگام رسم از این‌ها می‌خوانند)
+	internal static Color Bg, Surface, Surface2, Line, Fg, Dim;
+	internal static bool Dark = true;
+	internal static readonly Color Green = Color.FromArgb(16, 185, 129), Red = Color.FromArgb(244, 63, 94), Amber = Color.FromArgb(245, 158, 11),
+		Teal = Color.FromArgb(20, 184, 166), Sky = Color.FromArgb(6, 182, 212), Indigo = Color.FromArgb(99, 102, 241), Violet = Color.FromArgb(139, 92, 246);
+	internal static Color Accent => Indigo;
+	static Theme() => Set(true);
+	internal static void Set(bool dark)
+	{
+		Dark = dark;
+		if (dark) { Bg = Color.FromArgb(10, 13, 22); Surface = Color.FromArgb(20, 24, 38); Surface2 = Color.FromArgb(28, 33, 51); Line = Color.FromArgb(40, 46, 68); Fg = Color.FromArgb(236, 240, 248); Dim = Color.FromArgb(139, 148, 170); }
+		else { Bg = Color.FromArgb(244, 246, 251); Surface = Color.White; Surface2 = Color.FromArgb(238, 241, 248); Line = Color.FromArgb(222, 227, 238); Fg = Color.FromArgb(17, 24, 39); Dim = Color.FromArgb(100, 112, 135); }
+	}
+	/// <summary>تم ویندوز (برای حالت «هماهنگ با سیستم»).</summary>
+	internal static bool SystemDark()
+	{
+		try { using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"); return k?.GetValue("AppsUseLightTheme") is int v && v == 0; }
+		catch { return true; }
+	}
+	[DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int s);
+	/// <summary>نوار عنوان ویندوز هم با تم هماهنگ شود (ویندوز ۱۰ ۲۰H1+ و ۱۱).</summary>
+	internal static void TitleBar(IntPtr h)
+	{
+		try { int v = Dark ? 1 : 0; if (DwmSetWindowAttribute(h, 20, ref v, 4) != 0) DwmSetWindowAttribute(h, 19, ref v, 4); } catch { }
+	}
+	internal static Color Mix(Color a, Color b, float t) =>
+		Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
 
 	static readonly PrivateFontCollection pfc = new();
 	static readonly FontFamily family = LoadFamily();
@@ -59,7 +82,7 @@ internal static class Theme
 
 internal sealed class MainForm : Form
 {
-	internal const string Version = "0.10.6";
+	internal const string Version = "0.10.7";
 	const string Telegram = "https://t.me/rahvpnconnect";
 	static readonly string[] ModeNames = { "خودکار — بهترین روش", "خروجی غیرایرانی (NAT64 / Psiphon)", "WireGuard — سریع", "MASQUE — پایدار", "Psiphon" };
 
@@ -74,7 +97,10 @@ internal sealed class MainForm : Form
 	readonly ComboBox mode, region;
 	readonly Panel modeCard;
 	readonly TextBox logBox;
-	readonly ToolStripMenuItem irItem;
+	readonly ToolStripMenuItem irItem, thSys, thLight, thDark;
+	readonly Label nameLbl, verLbl, modeLbl;
+	readonly Button gear; readonly ThemeToggle themeBtn; readonly LinkLabel about;
+	string themePref = "system"; // system | light | dark
 	static readonly (string Code, string Name)[] Regions = {
 		("", "کشور: خودکار"), ("DE", "آلمان"), ("NL", "هلند"), ("GB", "انگلستان"), ("FR", "فرانسه"), ("US", "آمریکا"), ("CA", "کانادا"),
 		("SE", "سوئد"), ("FI", "فنلاند"), ("NO", "نروژ"), ("DK", "دانمارک"), ("CH", "سوئیس"), ("AT", "اتریش"), ("BE", "بلژیک"),
@@ -93,6 +119,7 @@ internal sealed class MainForm : Form
 	internal MainForm()
 	{
 		Text = "راه VPN " + Version;
+		themePref = ReadThemePref(); Theme.Set(themePref == "system" ? Theme.SystemDark() : themePref == "dark");
 		Font = Theme.F(10f);
 		BackColor = Theme.Bg; ForeColor = Theme.Fg;
 		RightToLeft = RightToLeft.Yes; RightToLeftLayout = true;
@@ -101,10 +128,10 @@ internal sealed class MainForm : Form
 		try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
 		// ── سربرگ: لوگو، نام، نسخه، چرخ‌دنده ──
-		var logo = new PictureBox { Image = Theme.Logo(), SizeMode = PictureBoxSizeMode.Zoom, Bounds = new Rectangle(22, 20, 38, 38), BackColor = Color.Transparent };
+		var logo = new PictureBox { Image = Theme.Logo(), SizeMode = PictureBoxSizeMode.Zoom, Bounds = new Rectangle(22, 20, 40, 40), BackColor = Color.Transparent };
 		Controls.Add(logo);
-		Controls.Add(Lbl("راه", Theme.F(17f, FontStyle.Bold), Theme.Fg, 68, 16, 120, 32));
-		Controls.Add(Lbl("نسخهٔ " + Version, Theme.F(8.5f), Theme.Dim, 68, 44, 160, 18));
+		nameLbl = Lbl("راه VPN", Theme.F(15f, FontStyle.Bold), Theme.Fg, 70, 16, 150, 30); Controls.Add(nameLbl);
+		verLbl = Lbl("نسخهٔ " + Version, Theme.F(8.5f), Theme.Dim, 70, 44, 160, 18); Controls.Add(verLbl);
 
 		var settingsMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes, Font = Theme.F(9.5f), ShowCheckMargin = true, ShowImageMargin = false };
 		irItem = new ToolStripMenuItem("سایت‌ها و IPهای ایرانی مستقیم (بدون تونل)") { CheckOnClick = true, Checked = true };
@@ -137,34 +164,45 @@ internal sealed class MainForm : Form
 		copy.Click += (s, e) => { try { Clipboard.SetText(DiagReport()); Log("گزارش عیب‌یابی کپی شد؛ در تلگرام برای ما بفرستید."); } catch { } };
 		var logs = new ToolStripMenuItem("باز کردن پوشهٔ لاگ‌ها");
 		logs.Click += (s, e) => { try { Directory.CreateDirectory(Paths.Logs); System.Diagnostics.Process.Start("explorer.exe", Paths.Logs); } catch { } };
-		settingsMenu.Items.AddRange(new ToolStripItem[] { irItem, split, new ToolStripSeparator(), fix, copy, logs });
+		var look = new ToolStripMenuItem("ظاهر");
+		thSys = new ToolStripMenuItem("هماهنگ با ویندوز"); thLight = new ToolStripMenuItem("روشن"); thDark = new ToolStripMenuItem("تیره");
+		thSys.Click += (s, e) => SetThemePref("system"); thLight.Click += (s, e) => SetThemePref("light"); thDark.Click += (s, e) => SetThemePref("dark");
+		look.DropDownItems.AddRange(new ToolStripItem[] { thSys, thLight, thDark });
+		look.DropDown.RightToLeft = RightToLeft.Yes; ((ToolStripDropDownMenu)look.DropDown).ShowCheckMargin = true; ((ToolStripDropDownMenu)look.DropDown).ShowImageMargin = false;
+		look.DropDown.Renderer = new DarkRenderer();
+		settingsMenu.Items.AddRange(new ToolStripItem[] { irItem, split, look, new ToolStripSeparator(), fix, copy, logs });
 		settingsMenu.Renderer = new DarkRenderer();
-		var gear = new Button { Text = "⚙", Font = new Font("Segoe UI Symbol", 13f), ForeColor = Theme.Dim, BackColor = Theme.Bg, FlatStyle = FlatStyle.Flat, Bounds = new Rectangle(W - 58, 20, 38, 36), TabStop = false, Cursor = Cursors.Hand };
-		gear.FlatAppearance.BorderSize = 0; gear.FlatAppearance.MouseOverBackColor = Theme.Surface; gear.AccessibleName = "تنظیمات";
+		gear = new Button { Text = "⚙", Font = new Font("Segoe UI Symbol", 13f), ForeColor = Theme.Dim, BackColor = Theme.Bg, FlatStyle = FlatStyle.Flat, Bounds = new Rectangle(W - 58, 22, 36, 36), TabStop = false, Cursor = Cursors.Hand };
+		gear.FlatAppearance.BorderSize = 0; gear.FlatAppearance.MouseOverBackColor = Theme.Surface2; gear.AccessibleName = "تنظیمات";
+		// کلید تم: یک کلیک بین روشن و تیره جابه‌جا می‌کند
+		themeBtn = new ThemeToggle { Bounds = new Rectangle(W - 122, 26, 58, 28) };
+		themeBtn.Click += (s, e) => SetThemePref(Theme.Dark ? "light" : "dark");
+		new ToolTip().SetToolTip(themeBtn, "تم روشن / تیره");
+		Controls.Add(themeBtn);
 		new ToolTip().SetToolTip(gear, "تنظیمات");
 		gear.Click += (s, e) => settingsMenu.Show(gear, new Point(0, gear.Height));
 		Controls.Add(gear);
 
-		banner = new LinkLabel { Visible = false, Bounds = new Rectangle(20, 70, W - 40, 22), TextAlign = ContentAlignment.MiddleCenter, LinkColor = Theme.Amber, ActiveLinkColor = Theme.Fg, Font = Theme.F(9f, FontStyle.Bold) };
+		banner = new LinkLabel { Visible = false, Bounds = new Rectangle(20, 66, W - 40, 20), TextAlign = ContentAlignment.MiddleCenter, LinkColor = Theme.Amber, ActiveLinkColor = Theme.Fg, Font = Theme.F(9f, FontStyle.Bold) };
 		banner.LinkClicked += (s, e) => { if (bannerUrl != null) try { System.Diagnostics.Process.Start(bannerUrl); } catch { } };
 		Controls.Add(banner);
 
 		// ── دکمهٔ اصلی ──
-		power = new PowerOrb { Text = "اتصال", Bounds = new Rectangle((W - 210) / 2, 100, 210, 210) };
+		power = new PowerOrb { Text = "اتصال", Bounds = new Rectangle((W - 210) / 2, 126, 210, 210) };
 		power.Click += async (s, e) => await Toggle();
 		Controls.Add(power);
 
 		// ── وضعیت ──
-		badge = Lbl("● قطع", Theme.F(15f, FontStyle.Bold), Theme.Red, 20, 322, W - 40, 34); badge.TextAlign = ContentAlignment.MiddleCenter;
-		method = Lbl("", Theme.F(10.5f, FontStyle.Bold), Theme.Fg, 20, 356, W - 40, 24); method.TextAlign = ContentAlignment.MiddleCenter;
-		info = Lbl("برای اتصال روی دکمه بزنید", Theme.F(9f), Theme.Dim, 20, 380, W - 40, 22); info.TextAlign = ContentAlignment.MiddleCenter;
-		uptime = Lbl("", Theme.F(9f), Theme.Dim, 20, 402, W - 40, 20); uptime.TextAlign = ContentAlignment.MiddleCenter;
-		errLine = Lbl("", Theme.F(8.5f), Theme.Red, 20, 402, W - 40, 20); errLine.TextAlign = ContentAlignment.MiddleCenter; errLine.Visible = false;
+		badge = new Pill { Text = "● قطع", Font = Theme.F(10f, FontStyle.Bold), ForeColor = Theme.Red, Bounds = new Rectangle((W - 170) / 2, 90, 170, 30), UseMnemonic = false };
+		method = Lbl("", Theme.F(12f, FontStyle.Bold), Theme.Fg, 20, 340, W - 40, 26); method.TextAlign = ContentAlignment.MiddleCenter;
+		info = Lbl("برای اتصال روی دکمه بزنید", Theme.F(9f), Theme.Dim, 20, 366, W - 40, 22); info.TextAlign = ContentAlignment.MiddleCenter;
+		uptime = Lbl("", Theme.F(9f, FontStyle.Bold), Theme.Dim, 20, 388, W - 40, 20); uptime.TextAlign = ContentAlignment.MiddleCenter;
+		errLine = Lbl("", Theme.F(8.5f), Theme.Red, 20, 388, W - 40, 20); errLine.TextAlign = ContentAlignment.MiddleCenter; errLine.Visible = false;
 		Controls.AddRange(new Control[] { badge, method, info, uptime, errLine });
 
 		// ── کارت حالت اتصال ──
-		modeCard = new RoundPanel { Bounds = new Rectangle(24, 436, W - 48, 58), BackColor = Theme.Surface };
-		modeCard.Controls.Add(Lbl("حالت", Theme.F(8.5f), Theme.Dim, 14, 6, 80, 18));
+		modeCard = new RoundPanel { Bounds = new Rectangle(24, 424, W - 48, 58), BackColor = Theme.Surface };
+		modeLbl = Lbl("حالت اتصال", Theme.F(8.5f), Theme.Dim, 14, 6, 120, 18); modeCard.Controls.Add(modeLbl);
 		mode = Combo(new Rectangle(14, 25, W - 48 - 28, 26));
 		mode.Items.AddRange(ModeNames);
 		region = Combo(new Rectangle(14, 60, W - 48 - 28, 26)); region.Visible = false;
@@ -182,10 +220,13 @@ internal sealed class MainForm : Form
 		logBox = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Theme.Surface, ForeColor = Theme.Dim,
 			Font = Theme.F(8.5f), Bounds = new Rectangle(24, 0, W - 48, 140), RightToLeft = RightToLeft.Yes, Visible = false };
 		Controls.Add(logBox);
-		var about = new LinkLabel { Text = "کانال تلگرام راه", LinkColor = Theme.Sky, ActiveLinkColor = Theme.Fg, LinkBehavior = LinkBehavior.HoverUnderline, Font = Theme.F(9f), Bounds = new Rectangle(20, 0, W - 40, 22), TextAlign = ContentAlignment.MiddleCenter, Name = "about" };
+		about = new LinkLabel { Text = "کانال تلگرام راه", LinkColor = Theme.Accent, ActiveLinkColor = Theme.Fg, LinkBehavior = LinkBehavior.HoverUnderline, Font = Theme.F(9f), Bounds = new Rectangle(20, 0, W - 40, 22), TextAlign = ContentAlignment.MiddleCenter, Name = "about" };
 		about.LinkClicked += (s, e) => { try { System.Diagnostics.Process.Start(Telegram); } catch { Clipboard.SetText(Telegram); } };
 		Controls.Add(about);
 		Layout2();
+		HandleCreated += (s, e) => Theme.TitleBar(Handle);
+		Microsoft.Win32.SystemEvents.UserPreferenceChanged += (s, e) => { if (themePref == "system" && !IsDisposed) try { BeginInvoke(new Action(() => ApplyTheme())); } catch { } };
+		ApplyTheme();
 
 		LoadSettings(); Split.Load();
 		Err.Reporter = ReportToWorker;
@@ -200,17 +241,52 @@ internal sealed class MainForm : Form
 
 	ComboBox Combo(Rectangle r)
 	{
-		var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Surface, ForeColor = Theme.Fg, Bounds = r,
+		var c = new FlatCombo { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Surface, ForeColor = Theme.Fg, Bounds = r,
 			Font = Theme.F(10f, FontStyle.Bold), DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 24 };
 		c.DrawItem += (s, e) =>
 		{
 			if (e.Index < 0) return;
 			bool sel = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
-			using (var b = new SolidBrush(sel ? Theme.Line : Theme.Surface)) e.Graphics.FillRectangle(b, e.Bounds);
+			bool edit = (e.State & DrawItemState.ComboBoxEdit) != 0;
+			using (var b = new SolidBrush(sel ? Theme.Surface2 : edit ? Theme.Surface : Theme.Surface)) e.Graphics.FillRectangle(b, e.Bounds);
+			if (sel) using (var a = new SolidBrush(Theme.Accent)) e.Graphics.FillRectangle(a, e.Bounds.Right - 3, e.Bounds.Y + 4, 3, e.Bounds.Height - 8);
 			TextRenderer.DrawText(e.Graphics, c.Items[e.Index].ToString(), c.Font, e.Bounds, Theme.Fg,
 				TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.RightToLeft | TextFormatFlags.EndEllipsis);
 		};
 		return c;
+	}
+
+	static readonly string ThemeFile = Path.Combine(Paths.Root, "theme.txt");
+	static string ReadThemePref()
+	{
+		try { var t = File.ReadAllText(ThemeFile).Trim(); if (t is "light" or "dark" or "system") return t; } catch { }
+		return "system";
+	}
+	void SetThemePref(string p)
+	{
+		themePref = p;
+		try { Directory.CreateDirectory(Paths.Root); File.WriteAllText(ThemeFile, p); } catch { }
+		ApplyTheme();
+	}
+
+	/// <summary>اعمال پالت فعلی روی همهٔ کنترل‌ها (بدون ساختن دوبارهٔ فرم).</summary>
+	void ApplyTheme()
+	{
+		Theme.Set(themePref == "system" ? Theme.SystemDark() : themePref == "dark");
+		SuspendLayout();
+		BackColor = Theme.Bg; ForeColor = Theme.Fg;
+		nameLbl.ForeColor = Theme.Fg; verLbl.ForeColor = Theme.Dim; method.ForeColor = Theme.Fg;
+		info.ForeColor = Theme.Dim; uptime.ForeColor = Theme.Dim; modeLbl.ForeColor = Theme.Dim;
+		gear.BackColor = Theme.Bg; gear.ForeColor = Theme.Dim; gear.FlatAppearance.MouseOverBackColor = Theme.Surface2; gear.FlatAppearance.MouseDownBackColor = Theme.Line;
+		modeCard.BackColor = Theme.Surface;
+		foreach (var c in new[] { mode, region }) { c.BackColor = Theme.Surface; c.ForeColor = Theme.Fg; c.Invalidate(); }
+		details.LinkColor = Theme.Dim; details.ActiveLinkColor = Theme.Fg;
+		logBox.BackColor = Theme.Surface; logBox.ForeColor = Theme.Dim;
+		about.LinkColor = Theme.Accent; about.ActiveLinkColor = Theme.Fg;
+		thSys.Checked = themePref == "system"; thLight.Checked = themePref == "light"; thDark.Checked = themePref == "dark";
+		ResumeLayout();
+		if (IsHandleCreated) Theme.TitleBar(Handle);
+		Invalidate(true); Refresh();
 	}
 
 	void ToggleDetails()
@@ -553,33 +629,137 @@ internal sealed class PowerOrb : Button
 		if (Mode == Look.On)
 		{
 			float k = 0.5f + 0.5f * (float)Math.Sin(pulse * Math.PI * 2);
-			for (int i = 0; i < 4; i++)
+			for (int i = 0; i < 5; i++)
 			{
-				var gr = Rectangle.Inflate(outer, 4 + i * 4, 4 + i * 4);
-				using var hp = new Pen(Color.FromArgb((int)(28 - i * 6 + k * 10), Theme.Green), 4f);
+				var gr = Rectangle.Inflate(outer, 3 + i * 3, 3 + i * 3);
+				using var hp = new Pen(Color.FromArgb(Math.Max(0, (int)(40 - i * 8 + k * 14)), Theme.Indigo), 3f);
 				g.DrawEllipse(hp, gr);
 			}
 		}
 		// بدنه
-		using (var b = new LinearGradientBrush(outer, Color.FromArgb(28, 40, 64), Color.FromArgb(17, 25, 41), 90f)) g.FillEllipse(b, outer);
-		// حلقه
-		var ring = Rectangle.Inflate(outer, -6, -6);
-		using (var track = new Pen(Theme.Line, 7f)) g.DrawEllipse(track, ring);
 		if (Mode == Look.On)
-			using (var lg = new LinearGradientBrush(ring, Theme.Teal, Theme.Green, 45f)) using (var p = new Pen(lg, 7f)) g.DrawEllipse(p, ring);
-		else if (Mode == Look.Busy)
-			using (var lg = new LinearGradientBrush(ring, Theme.Sky, Theme.Indigo, 45f)) using (var p = new Pen(lg, 7f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-				g.DrawArc(p, ring, angle, 110);
+			using (var b = new LinearGradientBrush(outer, Theme.Indigo, Theme.Sky, 45f)) g.FillEllipse(b, outer);
+		else
+		{
+			using (var b = new LinearGradientBrush(outer, Theme.Surface, Theme.Surface2, 90f)) g.FillEllipse(b, outer);
+			using var edge = new Pen(Theme.Line, 1.5f); g.DrawEllipse(edge, outer);
+		}
+		// حلقه
+		var ring = Rectangle.Inflate(outer, -10, -10);
+		if (Mode == Look.On)
+			using (var p = new Pen(Color.FromArgb(70, Color.White), 3f)) g.DrawEllipse(p, ring);
+		else
+		{
+			using (var track = new Pen(Theme.Line, 5f)) g.DrawEllipse(track, ring);
+			if (Mode == Look.Busy)
+				using (var lg = new LinearGradientBrush(ring, Theme.Indigo, Theme.Sky, 45f)) using (var p = new Pen(lg, 5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+					g.DrawArc(p, ring, angle, 120);
+		}
 		// آیکون پاور
-		Color ic = Mode == Look.On ? Theme.Green : Mode == Look.Busy ? Theme.Sky : Theme.Dim;
+		Color ic = Mode == Look.On ? Color.White : Mode == Look.Busy ? Theme.Indigo : Theme.Dim;
 		int cx = Width / 2, cy = Height / 2 - 14;
-		var icon = new Rectangle(cx - 22, cy - 22, 44, 44);
-		using (var pen = new Pen(ic, 5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+		var icon = new Rectangle(cx - 20, cy - 20, 40, 40);
+		using (var pen = new Pen(ic, 4.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
 		{
 			g.DrawArc(pen, icon, -60, 300);
-			g.DrawLine(pen, cx, icon.Top - 6, cx, icon.Top + 16);
+			g.DrawLine(pen, cx, icon.Top - 6, cx, icon.Top + 15);
 		}
-		TextRenderer.DrawText(g, Text, Theme.F(13f, FontStyle.Bold), new Rectangle(0, cy + 30, Width, 32), Theme.Fg,
+		TextRenderer.DrawText(g, Text, Theme.F(13f, FontStyle.Bold), new Rectangle(0, cy + 28, Width, 32), Mode == Look.On ? Color.White : Theme.Fg,
 			TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+	}
+}
+
+/// <summary>برچسب وضعیت به شکل «قرص» با پس‌زمینهٔ کم‌رنگ از رنگ وضعیت.</summary>
+internal sealed class Pill : Label
+{
+	public Pill() { SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true); }
+	protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
+	protected override void OnForeColorChanged(EventArgs e) { base.OnForeColorChanged(e); Invalidate(); }
+	protected override void OnPaint(PaintEventArgs e)
+	{
+		var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+		g.Clear(Parent?.BackColor ?? Theme.Bg);
+		var r = new Rectangle(0, 0, Width - 1, Height - 1);
+		using var p = Theme.Round(r, Height / 2 - 1);
+		using (var b = new SolidBrush(Theme.Mix(Theme.Bg, ForeColor, Theme.Dark ? 0.16f : 0.12f))) g.FillPath(b, p);
+		using (var pen = new Pen(Theme.Mix(Theme.Bg, ForeColor, 0.35f))) g.DrawPath(pen, p);
+		string t = Text.StartsWith("●") ? Text.Substring(1).Trim() : Text;
+		var sz = TextRenderer.MeasureText(t, Font);
+		int dot = 8, gap = 8, total = sz.Width + dot + gap;
+		int x0 = (Width - total) / 2;
+		// راست‌به‌چپ: نقطه سمت راست متن
+		var dr = new Rectangle(x0 + sz.Width + gap, Height / 2 - dot / 2, dot, dot);
+		using (var db = new SolidBrush(ForeColor)) g.FillEllipse(db, dr);
+		TextRenderer.DrawText(g, t, Font, new Rectangle(x0, 0, sz.Width + 2, Height), Theme.Dark ? ForeColor : Theme.Mix(ForeColor, Color.Black, 0.25f),
+			TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+	}
+}
+
+/// <summary>کلید روشن/تیره (خورشید و ماه) با یک دایرهٔ لغزان.</summary>
+internal sealed class ThemeToggle : Button
+{
+	public ThemeToggle()
+	{
+		FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; Cursor = Cursors.Hand; TabStop = false; Text = ""; AccessibleName = "تم";
+		SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+	}
+	protected override void OnPaint(PaintEventArgs e)
+	{
+		var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+		g.Clear(Parent?.BackColor ?? Theme.Bg);
+		var r = new Rectangle(0, 0, Width - 1, Height - 1);
+		using (var p = Theme.Round(r, Height / 2 - 1))
+		{
+			using var b = new SolidBrush(Theme.Surface2); g.FillPath(b, p);
+			using var pen = new Pen(Theme.Line); g.DrawPath(pen, p);
+		}
+		int d = Height - 6;
+		// در فرم راست‌به‌چپ مختصات آینه می‌شوند؛ پس با RightToLeft جای «تیره» و «روشن» را حساب می‌کنیم
+		bool knobRight = Theme.Dark;
+		var knob = new Rectangle(knobRight ? Width - d - 3 : 3, 3, d, d);
+		var other = new Rectangle(knobRight ? 3 : Width - d - 3, 3, d, d);
+		using (var kb = new LinearGradientBrush(knob, Theme.Indigo, Theme.Sky, 45f)) g.FillEllipse(kb, knob);
+		DrawIcon(g, knob, Theme.Dark, Color.White);
+		DrawIcon(g, other, !Theme.Dark, Theme.Dim);
+	}
+	static void DrawIcon(Graphics g, Rectangle r, bool moon, Color c)
+	{
+		int cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
+		if (moon)
+		{
+			using var path = new GraphicsPath();
+			var a = new Rectangle(cx - 6, cy - 6, 12, 12);
+			using var rg = new Region(a); using var cut = new GraphicsPath(); cut.AddEllipse(cx - 2, cy - 9, 12, 12); rg.Exclude(cut);
+			using var b = new SolidBrush(c); g.FillRegion(b, rg);
+		}
+		else
+		{
+			using var b = new SolidBrush(c); g.FillEllipse(b, cx - 4, cy - 4, 8, 8);
+			using var pen = new Pen(c, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+			for (int i = 0; i < 8; i++)
+			{
+				double t = i * Math.PI / 4;
+				g.DrawLine(pen, cx + (float)(Math.Cos(t) * 6.5), cy + (float)(Math.Sin(t) * 6.5), cx + (float)(Math.Cos(t) * 9), cy + (float)(Math.Sin(t) * 9));
+			}
+		}
+	}
+}
+
+/// <summary>کومبوباکس تخت: جعبهٔ سفید فلش ویندوز را با فلش ساده و هم‌رنگ تم می‌پوشاند.</summary>
+internal sealed class FlatCombo : ComboBox
+{
+	protected override void WndProc(ref Message m)
+	{
+		base.WndProc(ref m);
+		if (m.Msg != 0x000F && m.Msg != 0x0085) return; // WM_PAINT / WM_NCPAINT
+		using var g = Graphics.FromHwnd(Handle); g.SmoothingMode = SmoothingMode.AntiAlias;
+		int bw = SystemInformation.VerticalScrollBarWidth + 2;
+		// در راست‌به‌چپ، فلش سمت چپ است
+		var box = RightToLeft == RightToLeft.Yes ? new Rectangle(0, 0, bw, Height) : new Rectangle(Width - bw, 0, bw, Height);
+		using (var b = new SolidBrush(BackColor)) g.FillRectangle(b, box);
+		using (var pen = new Pen(Theme.Line)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+		int cx = box.X + box.Width / 2, cy = Height / 2;
+		using var ap = new Pen(Theme.Dim, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+		g.DrawLines(ap, new[] { new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2) });
 	}
 }

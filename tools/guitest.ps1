@@ -132,8 +132,10 @@ Get-Process aether, sing-box, psiphon-tunnel-core -ErrorAction SilentlyContinue 
 Remove-Item "$env:LOCALAPPDATA\RahVPN\split.txt" -Force -ErrorAction SilentlyContinue
 foreach ($m in @(@{i=2; n='WireGuard'}, @{i=3; n='MASQUE'})) {
   Set-Content -Path "$env:LOCALAPPDATA\RahVPN\settings.txt" -Value @("$($m.i)", "1", "") -Encoding utf8
+  Set-Content -Path "$env:LOCALAPPDATA\RahVPN\theme.txt" -Value $(if ($m.i -eq 2) { 'dark' } else { 'light' }) -NoNewline
   $mp = Start-Process -FilePath .\VPN-Engine-v8.exe -PassThru; Start-Sleep 8
   for ($k=0; $k -lt 3; $k++) { if (Press $mp.Id @('Yes','بله','OK')) { Start-Sleep 2 } }
+  Shot "09-mode-$($m.n)-off"
   $null = Press $mp.Id @('اتصال'); $tm = Get-Date; $ok = $false
   while (((Get-Date) - $tm).TotalSeconds -lt 150) { Start-Sleep 4; if ((Badge $mp.Id) -eq '● متصل') { $ok = $true; break } }
   $secs = [int]((Get-Date) - $tm).TotalSeconds
