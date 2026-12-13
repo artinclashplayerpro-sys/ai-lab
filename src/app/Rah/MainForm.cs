@@ -532,12 +532,16 @@ internal sealed class MainForm : Form
 		region.Visible = (Mode)mode.SelectedIndex == Mode.Psiphon;
 		Layout2();
 	}
+	bool loading;
 	void LoadSettings()
 	{
+		// باگ قبلی: مقداردهی اولیهٔ mode رویداد SaveSettings را صدا می‌زد و فایل را پیش از خواندن با «خودکار» بازنویسی می‌کرد
+		string[] s0 = null; try { if (File.Exists(SettingsFile)) s0 = File.ReadAllLines(SettingsFile); } catch { }
+		loading = true;
 		mode.SelectedIndex = 0;
 		try
 		{
-			var s = File.ReadAllLines(SettingsFile);
+			var s = s0 ?? throw new FileNotFoundException();
 			mode.SelectedIndex = Math.Min(int.Parse(s[0]), ModeNames.Length - 1);
 			irDirect = s[1] == "1";
 			if (s.Length > 2) { int i = Array.FindIndex(Regions, x => x.Code == s[2]); if (i >= 0) region.SelectedIndex = i; }
@@ -545,9 +549,11 @@ internal sealed class MainForm : Form
 		catch { }
 		irItem.Checked = irDirect;
 		UpdateRegion();
+		loading = false;
 	}
 	void SaveSettings()
 	{
+		if (loading) return;
 		try { Directory.CreateDirectory(Paths.Root); File.WriteAllLines(SettingsFile, new[] { Math.Max(0, mode.SelectedIndex).ToString(), irDirect ? "1" : "0", Regions[Math.Max(0, region.SelectedIndex)].Code }); } catch { }
 	}
 }
